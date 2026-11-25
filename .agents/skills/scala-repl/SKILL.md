@@ -46,6 +46,53 @@ decisions that genuinely depend on interpreting intermediate results.
    root from its startup directory, so run one bridge per target root and pass
    explicit roots to CLI tools.
 
+## Text and Markdown files
+
+Use available `os` helpers for UTF-8 text: `os.read(path)`,
+`os.read.lines(path)`, `os.write(path, text)` for a new file, and
+`os.write.over(path, text)` for an existing file. Resolve paths from the target
+project root (`os.pwd`). In a plain Scala session without os-lib, use
+`java.nio.file.Files` instead. Check runtime help before assuming helpers exist.
+Use `searchText(...)` when available; its cached corpus may be stale after
+edits, so reread changed files directly.
+
+For Markdown navigation, the preload provides `mdFiles`, `mdDocument`,
+`mdHeadings`, `mdSearchHeadings`, `mdFindHeader`, `mdLinks`,
+`mdResolveLocalLink`, and `mdExcerpt`. A document supports chained queries:
+`mdDocument(path).findHeader(title)` returns an
+`Option[MarkdownNavigation.Section]` with an exact, case-insensitive title
+match; `findHeaders(regex)` returns all matching sections.
+Sections expose their heading, raw Markdown `text`/`getText`, links, parent, and
+descendants. Their text starts at the heading and ends before the next heading
+at the same or a higher level. Headings and links include source line numbers;
+heading/link discovery excludes code fences and YAML frontmatter.
+`mdResolveLocalLink` returns a normalized repo-relative path for a local
+destination, but does not check whether that path exists. `mdExcerpt` returns a
+trimmed text preview (or a named section), not a generated summary. See
+`scala_repl_add help` for signatures and examples. These helpers use the
+cached `corpus`, so reread changed files directly; they cover common Markdown
+syntax, not the full CommonMark specification.
+
+For a focused Markdown edit, check that the literal anchor occurs exactly
+once before replacing it:
+
+```scala
+val path = os.pwd / "README.md"
+val before = os.read(path)
+val anchor = "## Old heading"
+require(before.indexOf(anchor) >= 0 && before.indexOf(anchor) == before.lastIndexOf(anchor),
+  "Expected exactly one anchor; inspect the file before editing")
+val after = before.replace(anchor, "## New heading")
+os.write.over(path, after)
+require(os.read(path) == after, "Read-back verification failed")
+```
+
+Preserve frontmatter, fenced code, relative links, line endings, and the final
+newline. Use literal replacements for small edits; use a Markdown parser for
+structural changes. Print relevant lines or a compact diff, rather than
+entire large files. File edits belong to the parent or an authorized editing
+worker; the read-only investigator only gathers data.
+
 ## Example: ScalaSemantic API discovery
 
 For an unfamiliar Scala API, use the active ScalaSemantic tool catalog and

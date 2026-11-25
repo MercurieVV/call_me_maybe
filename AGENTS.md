@@ -10,6 +10,10 @@ Project goals and acceptance criteria are input data in
 [`docs/project-inputs/skill-goals.md`](docs/project-inputs/skill-goals.md);
 the finished operational workflow is `.agents/skills/scala-repl/SKILL.md`.
 
+Portable data-gathering delegation, worker definitions, model selection, and
+optional harness enforcement are documented in
+[`docs/user-stories/delegated-data-gathering.md`](docs/user-stories/delegated-data-gathering.md).
+
 The effectiveness scorecard and benchmark protocol are input data in
 [`docs/project-inputs/metrics.md`](docs/project-inputs/metrics.md).
 

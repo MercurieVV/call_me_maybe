@@ -22,6 +22,28 @@ Examples:
   show("sessions-api/reference.conf", 1, 60)
   // nearest definition for any line you found yourself
   enclosing("P-Foo/src/main/scala/com/x/Bar.scala", 120)
+  // Markdown files, headings (ATX/Setext) and links, with one-based source lines
+  mdFiles("docs/")
+  mdSearchHeadings("(?i)session|lifecycle", pathPrefix = "docs/")
+  mdHeadings("docs/user-stories/persistent-scala-cli-repl.md")
+  mdLinks("docs/user-stories/persistent-scala-cli-repl.md")
+  // Chain through a document; findHeader is exact and case-insensitive, and section text preserves Markdown
+  val doc = mdDocument("docs/user-stories/persistent-scala-cli-repl.md")
+  val header = doc.findHeader("Decisions and constraints")
+  val text = header.map(_.getText)
+  val nestedSections = header.toVector.flatMap(_.descendants)
+  val sectionLinks = header.toVector.flatMap(_.links)
+  // Search multiple headings by regex or use the convenience wrapper
+  doc.findHeaders("(?i)session")
+  mdFindHeader("docs/user-stories/persistent-scala-cli-repl.md", "Decisions and constraints")
+  // Resolve a local destination against its source document; check existence separately
+  mdResolveLocalLink("docs/guide.md", "../missing.md#details") // Some("missing.md")
+  mdExcerpt("docs/user-stories/persistent-scala-cli-repl.md", maxChars = 800, section = "Decisions and constraints")
+  // find local links to missing paths, preserving document, line, literal target and resolved path
+  mdFiles("docs/").flatMap(path =>
+    mdLinks(path).flatMap(link =>
+      mdResolveLocalLink(path, link.target).map(resolved =>
+        (path, link.line, link.target, resolved, os.exists(os.Path(semanticProjectRoot) / os.RelPath(resolved))))))
   // external commands (git, gh, aws, az, psql) return "exit=N" + output as a String; shT(120, ...) is not allowed over 60 s
   println(sh("aws", "sts", "get-caller-identity", "--profile", "prod"))
   println(decodeAs[(state: String, title: String)](sh("gh", "api", "repos/o/r/pulls/1").linesIterator.drop(1).mkString("\n")))

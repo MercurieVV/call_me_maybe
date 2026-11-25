@@ -74,6 +74,54 @@ def ctx(regex: String, pathPrefix: String = "", before: Int = 2, after: Int = 3,
       println(s"## ${d.path}:${i + 1}")
       (math.max(0, i - before) to math.min(d.lines.size - 1, i + after)).foreach(j => println(s"${j + 1}: ${d.lines(j)}"))
     }
+
+def mdFiles(pathPrefix: String = ""): Vector[String] =
+  corpus.iterator
+    .filter(d => d.path.endsWith(".md") && d.path.startsWith(pathPrefix))
+    .map(_.path)
+    .toVector
+    .sorted
+
+def mdDocument(path: String): MarkdownNavigation.Document =
+  val doc = corpus.find(d => d.path == path && d.path.endsWith(".md")).getOrElse {
+    val matches = corpus.filter(d => d.path.endsWith(s"/$path") && d.path.endsWith(".md"))
+    matches match
+      case Vector(doc) => doc
+      case Vector() => throw new IllegalArgumentException(s"Markdown document not found: $path")
+      case _ => throw new IllegalArgumentException(s"Markdown path is ambiguous; use a repo-relative path: $path")
+  }
+  MarkdownNavigation.Document(doc.path, doc.lines)
+
+def mdVisibleLines(doc: MarkdownNavigation.Document): Vector[(Int, String)] =
+  MarkdownNavigation.visibleLines(doc.lines)
+
+def mdPlainText(text: String): String =
+  MarkdownNavigation.plainText(text)
+
+def mdHeadings(path: String): Vector[MarkdownNavigation.Heading] =
+  mdDocument(path).headings
+
+def mdFindHeader(path: String, title: String): Option[MarkdownNavigation.Section] =
+  mdDocument(path).findHeader(title)
+
+def mdSearchHeadings(regex: String, pathPrefix: String = "", limit: Int = 50): Vector[MarkdownNavigation.Heading] =
+  val rx = regex.r
+  mdFiles(pathPrefix).iterator
+    .flatMap(mdHeadings)
+    .filter(h => rx.findFirstIn(h.title).isDefined)
+    .take(limit)
+    .toVector
+
+def mdLinks(path: String): Vector[MarkdownNavigation.Link] =
+  mdDocument(path).links
+
+def mdResolveLocalLink(sourcePath: String, target: String): Option[String] =
+  MarkdownNavigation.resolveLocalLink(semanticProjectRoot, sourcePath, target)
+
+def mdExcerpt(path: String, maxChars: Int = 1200, section: String = ""): String =
+  val doc = mdDocument(path)
+  MarkdownNavigation.excerpt(doc.path, doc.lines, maxChars, section)
+
 // run an external command (git, gh, aws, az, psql, sbt) and return exit code + output; no temp files or sleeps
 val shAlternatives: Map[String, String] = Map(
   "grep" -> "corpus/searchText/ctx/usagesOf", "rg" -> "corpus/searchText/ctx/usagesOf", "find" -> "corpus or os.walk",
