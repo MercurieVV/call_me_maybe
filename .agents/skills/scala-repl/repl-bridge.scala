@@ -18,6 +18,7 @@ import java.nio.file.Paths
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.PosixFilePermission
 import java.time.Duration
+import java.util.UUID
 import java.util.concurrent.TimeoutException
 import com.pty4j.PtyProcess
 import com.pty4j.PtyProcessBuilder
@@ -41,9 +42,21 @@ object ReplBridge:
 
   private final case class SessionPaths(root: Path, directory: Path, socket: Path, log: Path)
 
+  private val SessionName = "[A-Za-z0-9][A-Za-z0-9_-]{0,39}".r
+  private val BindingName = "[A-Za-z_][A-Za-z0-9_]*".r
+
+  private def sessionName: String =
+    val name = sys.env.getOrElse("SCALA_REPL_SESSION", "default")
+    require(SessionName.matches(name), "Session must be 1–40 letters, digits, underscores or hyphens")
+    name
+
   private def paths(root: Path): SessionPaths =
     val directory = root.resolve(".repl-session")
-    SessionPaths(root, directory, directory.resolve("bridge.sock"), directory.resolve("bridge.log"))
+    val stem = if sessionName == "default" then "bridge" else
+      val digest = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(sessionName.getBytes(StandardCharsets.UTF_8))
+      java.util.HexFormat.of().formatHex(digest, 0, 8)
+    SessionPaths(root, directory, directory.resolve(s"$stem.sock"), directory.resolve(s"$stem.log"))
 
   private def privatePermissions(path: Path, permissions: Set[PosixFilePermission]): Unit =
     try Files.setPosixFilePermissions(path, permissions.asJava)
@@ -97,17 +110,28 @@ object ReplBridge:
         case _ => throw new RuntimeException("REPL bridge returned an invalid response")
     finally channel.close()
 
-  private def start(root: Path): Unit =
+  private def start(root: Path, fresh: Boolean = false): Unit =
     val session = paths(root)
     ensurePrivateDirectory(session.directory)
+    val lockPath = session.log.resolveSibling(session.log.getFileName.toString + ".lock")
+    val channel = java.nio.channels.FileChannel.open(lockPath,
+      java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE)
+    try
+      val lock = channel.lock()
+      try startLocked(root, session, fresh)
+      finally lock.release()
+    finally channel.close()
+
+  private def startLocked(root: Path, session: SessionPaths, fresh: Boolean): Unit =
     if Files.exists(session.socket, LinkOption.NOFOLLOW_LINKS) then
       try
         val result = request(session.socket, Obj("op" -> Str("status")))
         if result.obj.get("ok").contains(Bool(true)) then
-          println(s"REPL already running (pid ${result("pid")})")
+          if fresh then throw new IllegalArgumentException(s"Session already exists: $sessionName")
+          println(ujson.write(result))
           return
       catch
-        case NonFatal(_) => removeStaleSocket(session.socket)
+        case _: java.io.IOException => removeStaleSocket(session.socket)
 
     val command = Seq(
       "scala-cli",
@@ -133,7 +157,7 @@ object ReplBridge:
       try
         val result = request(session.socket, Obj("op" -> Str("status")))
         if result.obj.get("ok").contains(Bool(true)) then
-          println(s"REPL started (bridge pid ${result("pid")})")
+          println(ujson.write(result))
           return
       catch case NonFatal(_) => Thread.sleep(250)
     throw new RuntimeException(s"Timed out starting REPL bridge:\n${readLog(session.log)}")
@@ -351,6 +375,7 @@ object ReplBridge:
     ensurePrivateDirectory(session.directory)
     removeStaleSocket(session.socket)
     val repl = new Repl(root)
+    val state = new SessionState
     var server: ServerSocketChannel = null
     try
       repl.start()
@@ -368,12 +393,13 @@ object ReplBridge:
           val response =
             try
               val requestValue = ujson.read(readLine(input))
-              handleRequest(repl, requestValue) match
+              handleRequest(repl, state, requestValue) match
                 case (value, shouldStop) =>
                   stopping = shouldStop
                   value
             catch
-              case NonFatal(error) => Obj("ok" -> Bool(false), "error" -> Str(Option(error.getMessage).getOrElse(error.toString)))
+              case NonFatal(error) =>
+                state.response("ok" -> Bool(false), "error" -> Str(Option(error.getMessage).getOrElse(error.toString)))
           writeJson(channel, response)
         finally channel.close()
     finally
@@ -381,31 +407,89 @@ object ReplBridge:
       if server != null then server.close()
       Files.deleteIfExists(session.socket)
 
-  private def handleRequest(repl: Repl, value: Value): (Obj, Boolean) =
+  private final case class Binding(name: String, scalaType: String, purpose: String):
+    def json: Obj = Obj("name" -> name, "type" -> scalaType, "purpose" -> purpose)
+
+  private def parseBinding(raw: String): Binding =
+    val fields = raw.split(":", 3)
+    val name = fields.head.trim
+    require(BindingName.matches(name) && name != "_", s"Invalid binding name: $name")
+    Binding(name, fields.lift(1).getOrElse("").trim, fields.lift(2).getOrElse("").trim)
+
+  private final class SessionState:
+    private var token = UUID.randomUUID().toString
+    private var registered = Vector.empty[Binding]
+    def generation: String = token
+    def bindings: Vector[Binding] = registered
+    def publish(values: Vector[Binding]): Unit = registered = registered ++ values
+    def loseBindings(): Unit =
+      token = UUID.randomUUID().toString
+      registered = Vector.empty
+    def response(fields: (String, Value)*): Obj =
+      Obj.from(fields ++ Seq("session" -> Str(sessionName), "generation" -> Str(token),
+        "bindings" -> Arr.from(registered.map(_.json))))
+
+  private def guardedEval(repl: Repl, state: SessionState, operation: String, req: Obj): Obj =
+    val generation = req("generation").str
+    require(generation == state.generation, "Session generation changed. Run status and inspect surviving bindings.")
+    val code = req("code").str
+    require(code.trim.nonEmpty, "Provide Scala code")
+    require(!code.trim.startsWith(":"), "REPL meta commands are unavailable in guarded evaluations")
+    val needed = req("required").arr.map(_.str).toVector
+    val published = req("publish").arr.map(v => parseBinding(v.str)).toVector
+    val existing = state.bindings.map(_.name).toSet
+    if operation == "init" then
+      require(existing.isEmpty, "Session already initialized. Use continue or start a separate named session.")
+      require(needed.isEmpty && published.nonEmpty, "init requires at least one --publish and no --require")
+    else
+      require(needed.nonEmpty, "continue requires at least one --require")
+      val missing = needed.distinct.filterNot(existing)
+      require(missing.isEmpty, s"Missing required bindings: ${missing.mkString(", ")}")
+    val names = published.map(_.name)
+    require(names.distinct == names && !names.exists(existing), "Published binding names must be new and unique")
+    try
+      val output = repl.evaluate(code)
+      if published.nonEmpty then
+        val probe = published.map(binding => s"val _ = () => `${binding.name}`").mkString("\n")
+        repl.evaluate(probe)
+        state.publish(published)
+      state.response("ok" -> Bool(true), "output" -> Str(output))
+    catch
+      case NonFatal(error) if !repl.isAlive || error.isInstanceOf[TimeoutException] =>
+        state.loseBindings()
+        repl.restart()
+        throw new RuntimeException(
+          s"${Option(error.getMessage).getOrElse(error.toString)}\nREPL was restarted; previous definitions are lost."
+        )
+
+  private def parseEvaluation(operation: String, args: List[String]): Obj =
+    def loop(rest: List[String], generation: Option[String], required: Vector[String], publish: Vector[String]): Obj =
+      rest match
+        case "--generation" :: token :: tail if generation.isEmpty => loop(tail, Some(token), required, publish)
+        case "--require" :: name :: tail => loop(tail, generation, required :+ name, publish)
+        case "--publish" :: binding :: tail => loop(tail, generation, required, publish :+ binding)
+        case "--" :: tail =>
+          require(tail.size == 1, "Provide one Scala argument or a quoted heredoc after --")
+          Obj("op" -> operation, "generation" -> generation.getOrElse(
+            throw new IllegalArgumentException("--generation is required")
+          ), "required" -> Arr.from(required.map(Str(_))), "publish" -> Arr.from(publish.map(Str(_))),
+            "code" -> tail.head)
+        case _ => throw new IllegalArgumentException(s"$operation requires --generation and code after --")
+    loop(args, None, Vector.empty, Vector.empty)
+
+  private def handleRequest(repl: Repl, state: SessionState, value: Value): (Obj, Boolean) =
     val requestObject = value match
       case obj: Obj => obj
       case _ => throw new IllegalArgumentException("Request must be a JSON object")
     requestObject.value.get("op") match
       case Some(Str("status")) =>
-        Obj(
-          "ok" -> Bool(true),
-          "pid" -> Str(ProcessHandle.current().pid().toString)
-        ) -> false
+        state.response("ok" -> Bool(true), "pid" -> Str(ProcessHandle.current().pid().toString)) -> false
+      case Some(Str(operation @ ("init" | "continue"))) =>
+        guardedEval(repl, state, operation, requestObject) -> false
       case Some(Str("eval")) =>
-        requestObject.value.get("code") match
-          case Some(Str(code)) =>
-            val output =
-              try repl.evaluate(code)
-              catch
-                case NonFatal(error) if !repl.isAlive || error.isInstanceOf[TimeoutException] =>
-                  repl.restart()
-                  throw new RuntimeException(
-                    s"${Option(error.getMessage).getOrElse(error.toString)}\nREPL was restarted; previous definitions are lost."
-                  )
-            Obj("ok" -> Bool(true), "output" -> Str(output)) -> false
-          case _ => throw new IllegalArgumentException("eval requires a string field named 'code'")
+        throw new IllegalArgumentException("Use init or continue with the current generation")
       case Some(Str("stop")) =>
-        Obj("ok" -> Bool(true), "stopping" -> Bool(true)) -> true
+        state.response("ok" -> Bool(true), "stopping" -> Bool(true)) -> true
       case Some(Str(operation)) => throw new IllegalArgumentException(s"Unknown operation: $operation")
       case _ => throw new IllegalArgumentException("Request requires a string field named 'op'")
 
@@ -417,7 +501,9 @@ object ReplBridge:
         case error: java.io.IOException =>
           throw new RuntimeException(s"REPL bridge is not running for $root: ${error.getMessage}", error)
     if !response.obj.get("ok").contains(Bool(true)) then
-      throw new RuntimeException(response.obj.get("error").map(_.str).getOrElse("REPL bridge request failed"))
+      val detail = response.obj.get("error").map(_.str).getOrElse("REPL bridge request failed")
+      val generation = response.obj.get("generation").map(g => s"\nCurrent generation: ${g.str}").getOrElse("")
+      throw new RuntimeException(detail + generation)
     response
 
   private def parseArgs(args: Array[String]): (Path, String, List[String]) =
@@ -441,12 +527,20 @@ object ReplBridge:
         case "status" =>
           if rest.nonEmpty then throw new IllegalArgumentException("status takes no additional arguments")
           val result = sendRequest(root, Obj("op" -> Str("status")))
-          println(s"REPL running (bridge pid ${result("pid")})")
-        case "eval" =>
-          if rest.isEmpty then throw new IllegalArgumentException("eval requires a Scala expression")
-          val code = rest.mkString(" ")
-          val result = sendRequest(root, Obj("op" -> Str("eval"), "code" -> Str(code)))
+          println(ujson.write(result))
+        case "new-session" =>
+          require(rest.isEmpty, "new-session takes its name from SCALA_REPL_SESSION")
+          require(sessionName != "default", "Choose a distinct name for the new session")
+          start(root, fresh = true)
+        case operation @ ("init" | "continue") =>
+          val request = parseEvaluation(operation, rest)
+          val result = sendRequest(root, request)
           println(result("output").str)
+          System.err.println(ujson.write(Obj(
+            "session" -> result("session"),
+            "generation" -> result("generation"),
+            "bindings" -> result("bindings")
+          )))
         case "stop" =>
           if rest.nonEmpty then throw new IllegalArgumentException("stop takes no additional arguments")
           sendRequest(root, Obj("op" -> Str("stop")))

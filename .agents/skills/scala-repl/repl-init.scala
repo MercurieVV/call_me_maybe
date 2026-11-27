@@ -83,14 +83,21 @@ def mdFiles(pathPrefix: String = ""): Vector[String] =
     .sorted
 
 def mdDocument(path: String): MarkdownNavigation.Document =
-  val doc = corpus.find(d => d.path == path && d.path.endsWith(".md")).getOrElse {
-    val matches = corpus.filter(d => d.path.endsWith(s"/$path") && d.path.endsWith(".md"))
-    matches match
-      case Vector(doc) => doc
-      case Vector() => throw new IllegalArgumentException(s"Markdown document not found: $path")
-      case _ => throw new IllegalArgumentException(s"Markdown path is ambiguous; use a repo-relative path: $path")
-  }
-  MarkdownNavigation.Document(doc.path, doc.lines)
+  MarkdownNavigation.loadDocument(semanticProjectRoot, path) match
+    case Right(doc) => doc
+    case Left(error) if !path.contains("/") && !path.contains("\\") =>
+      val matches = corpus.iterator
+        .filter(d => d.path.endsWith(s"/$path") && d.path.endsWith(".md"))
+        .map(_.path)
+        .toVector
+        .distinct
+      matches match
+        case Vector(docPath) =>
+          MarkdownNavigation.loadDocument(semanticProjectRoot, docPath)
+            .fold(message => throw new IllegalArgumentException(message), identity)
+        case Vector() => throw new IllegalArgumentException(error)
+        case _ => throw new IllegalArgumentException(s"Markdown path is ambiguous; use a repo-relative path: $path")
+    case Left(error) => throw new IllegalArgumentException(error)
 
 def mdVisibleLines(doc: MarkdownNavigation.Document): Vector[(Int, String)] =
   MarkdownNavigation.visibleLines(doc.lines)
@@ -121,6 +128,12 @@ def mdResolveLocalLink(sourcePath: String, target: String): Option[String] =
 def mdExcerpt(path: String, maxChars: Int = 1200, section: String = ""): String =
   val doc = mdDocument(path)
   MarkdownNavigation.excerpt(doc.path, doc.lines, maxChars, section)
+
+def mdCreate(path: String, content: String): Either[String, MarkdownNavigation.Document] =
+  MarkdownNavigation.createDocument(semanticProjectRoot, path, content)
+
+def mdReplaceUnique(path: String, anchor: String, replacement: String): Either[String, MarkdownNavigation.Document] =
+  MarkdownNavigation.replaceUnique(semanticProjectRoot, path, anchor, replacement)
 
 // run an external command (git, gh, aws, az, psql, sbt) and return exit code + output; no temp files or sleeps
 val shAlternatives: Map[String, String] = Map(

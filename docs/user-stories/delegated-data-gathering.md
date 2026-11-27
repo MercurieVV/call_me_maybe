@@ -17,6 +17,7 @@ deployment choices.
 | Routing rule | Copyable text below | Tell the parent when and how to delegate |
 | Worker instructions | [GitHub agent](../../.github/agents/scala-repl-investigator.agent.md) | Define the read-only data worker |
 | Codex adapter | [Codex agent](../../.codex/agents/scala-repl-investigator.toml) | Register the same worker with Codex |
+| Claude Code adapter | [Claude agent](../../.claude/agents/scala-repl-investigator.md) | Register the same worker with Claude Code |
 | Scala workflow | [Scala REPL skill](../../.agents/skills/scala-repl/SKILL.md) | Runtime setup, API discovery, and text/semantic queries |
 
 The worker loads the skill on demand. Do not inject the entire skill into every

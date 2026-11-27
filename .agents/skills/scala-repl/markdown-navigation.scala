@@ -1,8 +1,18 @@
+import java.nio.charset.StandardCharsets
+import java.nio.file.{FileAlreadyExistsException, Files, InvalidPathException, LinkOption, Path, Paths, StandardOpenOption}
+
 object MarkdownNavigation:
   final case class Heading(path: String, line: Int, level: Int, title: String)
   final case class Link(path: String, line: Int, label: String, target: String)
 
-  final case class Document(path: String, lines: Vector[String]):
+  private[MarkdownNavigation] final case class ProjectFile(root: Path, target: Path, relative: String)
+
+  final class Document private[MarkdownNavigation] (
+      val path: String,
+      val lines: Vector[String],
+      private[MarkdownNavigation] val source: ProjectFile,
+      private[MarkdownNavigation] val sourceText: String
+  ):
     lazy val headings: Vector[Heading] = MarkdownNavigation.headings(path, lines)
     lazy val links: Vector[Link] = MarkdownNavigation.links(path, lines)
 
@@ -12,6 +22,13 @@ object MarkdownNavigation:
     def findHeaders(regex: String): Vector[Section] =
       val rx = regex.r
       headings.filter(h => rx.findFirstIn(h.title).isDefined).map(Section(this, _))
+
+  final class SectionEdit private[MarkdownNavigation] (
+      private val document: Document,
+      private val updatedText: String
+  ):
+    def save(): Either[String, Document] =
+      MarkdownNavigation.persist(document.source, document.sourceText, updatedText)
 
   final case class Section private[MarkdownNavigation] (document: Document, heading: Heading):
     private def endLine: Int =
@@ -45,6 +62,9 @@ object MarkdownNavigation:
         .map(Section(document, _))
         .toVector
 
+    def replaceText(body: String): SectionEdit =
+      new SectionEdit(document, MarkdownNavigation.replaceBody(document, heading, body))
+
   private val FencePattern = """^ {0,3}(`{3,}|~{3,}).*$""".r
   private val AtxHeadingPattern = """^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$""".r
   private val SetextHeadingPattern = """^ {0,3}(=+|-+)\s*$""".r
@@ -52,6 +72,139 @@ object MarkdownNavigation:
   private val ReferenceDefinitionPattern = """^ {0,3}\[([^\]]+)\]:\s*(?:<([^>]+)>|(\S+))(?:\s+.*)?$""".r
   private val ReferenceUsePattern = """!?\[([^\]]+)\](?:\[([^\]]*)\])?""".r
   private val UriSchemePattern = """^[A-Za-z][A-Za-z0-9+.-]*:""".r
+
+  private def resolveProjectFile(rootPath: String, path: String, mustExist: Boolean): Either[String, ProjectFile] =
+    try
+      val root = Paths.get(rootPath).toRealPath()
+      val relativePath = Paths.get(path)
+      if relativePath.isAbsolute then Left(s"Markdown path must be project-relative: $path")
+      else if !path.endsWith(".md") then Left(s"Markdown path must end in .md: $path")
+      else
+        val candidate = root.resolve(relativePath).normalize()
+        if !candidate.startsWith(root) then Left(s"Markdown path escapes the project root: $path")
+        else if mustExist then
+          if !Files.isRegularFile(candidate) then Left(s"Markdown file not found: $path")
+          else
+            val target = candidate.toRealPath()
+            if target.startsWith(root) then Right(ProjectFile(root, target, root.relativize(target).toString.replace('\\', '/')))
+            else Left(s"Markdown path resolves outside the project root: $path")
+        else
+          val parent = candidate.getParent
+          if parent == null || !Files.isDirectory(parent) then
+            Left(s"Markdown parent directory must already exist: $path")
+          else
+            val realParent = parent.toRealPath()
+            if !realParent.startsWith(root) then Left(s"Markdown path resolves outside the project root: $path")
+            else
+              val target = realParent.resolve(candidate.getFileName)
+              if Files.exists(target, LinkOption.NOFOLLOW_LINKS) then Left(s"Markdown file already exists: $path")
+              else Right(ProjectFile(root, target, root.relativize(target).toString.replace('\\', '/')))
+    catch
+      case error: InvalidPathException => Left(s"Invalid Markdown path '$path': ${error.getMessage}")
+      case error: java.io.IOException => Left(s"Could not resolve Markdown path '$path': ${error.getMessage}")
+
+  private def document(file: ProjectFile, content: String): Document =
+    new Document(file.relative, content.linesIterator.toVector, file, content)
+
+  def loadDocument(rootPath: String, path: String): Either[String, Document] =
+    resolveProjectFile(rootPath, path, mustExist = true).flatMap { file =>
+      try Right(document(file, Files.readString(file.target, StandardCharsets.UTF_8)))
+      catch case error: java.io.IOException => Left(s"Could not read Markdown file '$path': ${error.getMessage}")
+    }
+
+  def createDocument(rootPath: String, path: String, content: String): Either[String, Document] =
+    resolveProjectFile(rootPath, path, mustExist = false).flatMap { file =>
+      try
+        Files.writeString(
+          file.target,
+          content,
+          StandardCharsets.UTF_8,
+          StandardOpenOption.CREATE_NEW,
+          StandardOpenOption.WRITE
+        )
+        val saved = Files.readString(file.target, StandardCharsets.UTF_8)
+        if saved == content then Right(document(file, saved))
+        else Left(s"Markdown write verification failed: $path")
+      catch
+        case _: FileAlreadyExistsException => Left(s"Markdown file already exists: $path")
+        case error: java.io.IOException => Left(s"Could not create Markdown file '$path': ${error.getMessage}")
+    }
+
+  def replaceUnique(rootPath: String, path: String, anchor: String, replacement: String): Either[String, Document] =
+    if anchor.isEmpty then Left("Markdown replacement anchor must not be empty")
+    else
+      resolveProjectFile(rootPath, path, mustExist = true).flatMap { file =>
+        try
+          val current = Files.readString(file.target, StandardCharsets.UTF_8)
+          val first = current.indexOf(anchor)
+          if first < 0 then Left(s"Markdown anchor not found in $path")
+          else if current.indexOf(anchor, first + 1) >= 0 then Left(s"Markdown anchor is not unique in $path")
+          else
+            val updated = current.substring(0, first) + replacement + current.substring(first + anchor.length)
+            persist(file, current, updated)
+        catch
+          case error: java.io.IOException => Left(s"Could not edit Markdown file '$path': ${error.getMessage}")
+      }
+
+  private def persist(file: ProjectFile, expected: String, updated: String): Either[String, Document] =
+    try
+      val current = Files.readString(file.target, StandardCharsets.UTF_8)
+      if current != expected then Left(s"Markdown file changed since it was read: ${file.relative}")
+      else
+        Files.writeString(
+          file.target,
+          updated,
+          StandardCharsets.UTF_8,
+          StandardOpenOption.WRITE,
+          StandardOpenOption.TRUNCATE_EXISTING
+        )
+        val saved = Files.readString(file.target, StandardCharsets.UTF_8)
+        if saved == updated then Right(document(file, saved))
+        else Left(s"Markdown write verification failed: ${file.relative}")
+    catch
+      case error: java.io.IOException => Left(s"Could not save Markdown file '${file.relative}': ${error.getMessage}")
+
+  private def lineStartOffsets(text: String): Vector[Int] =
+    val breaks = text.indices.collect {
+      case i if text.charAt(i) == '\n' => i + 1
+      case i if text.charAt(i) == '\r' && (i + 1 == text.length || text.charAt(i + 1) != '\n') => i + 1
+    }.toVector
+    0 +: breaks
+
+  private def isLineBreak(char: Char): Boolean = char == '\r' || char == '\n'
+
+  private def stripLineBreaks(text: String): String =
+    text.dropWhile(isLineBreak).reverse.dropWhile(isLineBreak).reverse
+
+  private def lineEnding(text: String): String =
+    if text.contains("\r\n") then "\r\n"
+    else if text.indexOf('\n') >= 0 then "\n"
+    else if text.indexOf('\r') >= 0 then "\r"
+    else "\n"
+
+  private def replaceBody(document: Document, heading: Heading, body: String): String =
+    val original = document.sourceText
+    val newline = lineEnding(original)
+    val isAtxHeading = document.lines.lift(heading.line - 1).exists(line => AtxHeadingPattern.findFirstMatchIn(line).isDefined)
+    val headerLastLine =
+      if !isAtxHeading && document.lines.lift(heading.line).exists(line => SetextHeadingPattern.findFirstMatchIn(line).isDefined)
+      then heading.line + 1
+      else heading.line
+    val nextHeadingLine = document.headings.find(_.line > headerLastLine).map(_.line)
+    val offsets = lineStartOffsets(original)
+    val bodyStart = offsets.lift(headerLastLine).getOrElse(original.length)
+    val bodyEnd = nextHeadingLine.flatMap(line => offsets.lift(line - 1)).getOrElse(original.length)
+    val replacement = stripLineBreaks(body.replace("\r\n", "\n").replace('\r', '\n').replace("\n", newline))
+    val prefix = original.substring(0, bodyStart)
+    val separatedPrefix =
+      if replacement.nonEmpty && !prefix.endsWith("\n") && !prefix.endsWith("\r") then prefix + newline
+      else prefix
+    val suffix = original.substring(bodyEnd)
+    val separator =
+      if nextHeadingLine.isDefined then if replacement.nonEmpty then newline + newline else newline
+      else if replacement.nonEmpty && (original.endsWith("\n") || original.endsWith("\r")) then newline
+      else ""
+    separatedPrefix + replacement + separator + suffix
 
   def visibleLines(lines: Vector[String]): Vector[(Int, String)] =
     val frontMatterStart =

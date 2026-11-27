@@ -1,9 +1,7 @@
-Write code as a multi-line quoted heredoc (always works, no quoting issues):
-  scala_repl_add <<'SCALA'
-  ...several lines of Scala...
-  SCALA
-The bridge starts by itself; the first call loads the index (~15 s for a big root). State (val/def) is kept
-between calls, so build on earlier results instead of recomputing. `run` is an alias of the default eval.
+Use status to reuse an existing session and discover its generation and bindings.
+Use start for an absent default session. Initialize with init --generation ID --publish NAME -- and continue with
+continue --generation ID --require NAME --. Pass one Scala argument or a quoted heredoc after --.
+Use new-session NAME for a distinct session; select it with SCALA_REPL_SESSION=NAME.
 Compose the whole chain in one program and println only the compact result. Filter, group and sort in Scala;
 never pipe, redirect to files, or call grep/rg/sed/awk.
 
@@ -39,6 +37,15 @@ Examples:
   // Resolve a local destination against its source document; check existence separately
   mdResolveLocalLink("docs/guide.md", "../missing.md#details") // Some("missing.md")
   mdExcerpt("docs/user-stories/persistent-scala-cli-repl.md", maxChars = 800, section = "Decisions and constraints")
+  // Safe targeted writes: create-only, or replace a non-empty literal anchor exactly once
+  println(mdCreate("docs/new.md", "# New page\n").map(_.path))
+  println(mdReplaceUnique("README.md", "## Old heading", "## New heading").map(_.path))
+  // Edit a section body while preserving its heading and nested sections; save is explicit
+  val saved = mdDocument("docs/guide.md")
+    .findHeader("Install")
+    .toRight("Heading not found")
+    .flatMap(_.replaceText("Updated installation instructions.").save())
+  println(saved.map(_.path))
   // find local links to missing paths, preserving document, line, literal target and resolved path
   mdFiles("docs/").flatMap(path =>
     mdLinks(path).flatMap(link =>
@@ -62,5 +69,5 @@ Rules:
   enclosing symbol. git worktrees (<root>/worktrees) are excluded from corpus and usagesOf (usagesOf(..., worktrees = true)).
   Do not use os.proc grep/rg/find/sed/awk. Never poll with Thread.sleep or temp files: use sh/build/buildResult. circe is available: decodeAs[T](text) with case classes or named tuples, parseJson(text).
   Repo has no SemanticDB? Do not text-scan: run `scala_repl_add index <repo-dir>` (sbt compile with SemanticDB,
-  ~5 min, run it in async mode), then `scala_repl_add stop`; the bridge restarts on the next call.
+  ~5 min, run it in async mode), then explicitly stop and start the session to reload the index.
   `index --force` rebuilds after source changes.

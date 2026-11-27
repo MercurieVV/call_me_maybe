@@ -69,29 +69,40 @@ heading/link discovery excludes code fences and YAML frontmatter.
 `mdResolveLocalLink` returns a normalized repo-relative path for a local
 destination, but does not check whether that path exists. `mdExcerpt` returns a
 trimmed text preview (or a named section), not a generated summary. See
-`scala_repl_add help` for signatures and examples. These helpers use the
-cached `corpus`, so reread changed files directly; they cover common Markdown
-syntax, not the full CommonMark specification.
+`scala_repl_add help` for signatures and examples. `mdDocument` reads the
+selected file fresh; `mdFiles` and corpus-backed text searches can be stale.
+These helpers cover common Markdown syntax, not the full CommonMark
+specification.
 
-For a focused Markdown edit, check that the literal anchor occurs exactly
-once before replacing it:
+For Markdown writes, use `mdCreate(path, content)` to create a new `.md` file
+or `mdReplaceUnique(path, anchor, replacement)` to replace a non-empty literal
+anchor that occurs exactly once. Both accept only project-relative Markdown
+paths contained within the project root and return
+`Either[String, MarkdownNavigation.Document]`; inspect failures before
+continuing. `mdCreate` requires an existing parent directory and never
+overwrites. Successful writes return a fresh document, but do not refresh the
+cached `corpus`.
+
+To edit through a section, `section.replaceText(body)` creates an immutable,
+staged edit; call `.save()` to write it. This replaces only the body before the
+first nested heading, preserving the selected heading and all nested sections.
+Saving checks that the file has not changed since `mdDocument` read it.
 
 ```scala
-val path = os.pwd / "README.md"
-val before = os.read(path)
-val anchor = "## Old heading"
-require(before.indexOf(anchor) >= 0 && before.indexOf(anchor) == before.lastIndexOf(anchor),
-  "Expected exactly one anchor; inspect the file before editing")
-val after = before.replace(anchor, "## New heading")
-os.write.over(path, after)
-require(os.read(path) == after, "Read-back verification failed")
+println(mdCreate("docs/new.md", "# New page\n").map(_.path))
+println(mdReplaceUnique("README.md", "## Old heading", "## New heading").map(_.path))
+val saved = mdDocument("docs/guide.md")
+  .findHeader("Install")
+  .toRight("Heading not found")
+  .flatMap(_.replaceText("Updated installation instructions.").save())
+println(saved.map(_.path))
 ```
 
 Preserve frontmatter, fenced code, relative links, line endings, and the final
 newline. Use literal replacements for small edits; use a Markdown parser for
-structural changes. Print relevant lines or a compact diff, rather than
-entire large files. File edits belong to the parent or an authorized editing
-worker; the read-only investigator only gathers data.
+structural changes. Print relevant lines or a compact diff, rather than entire
+large files. File edits belong to the parent or an authorized editing worker;
+the read-only investigator only gathers data.
 
 ## Example: ScalaSemantic API discovery
 
@@ -205,33 +216,55 @@ is Scala composition inside the REPL, not the MCP `batch` tool.
 
 ## REPL automation
 
-Use the global `scala_repl_add` command (on PATH) from the target project root
-to manage the persistent REPL or send code to its bridge:
+Use the project's `./scala_repl_add` launcher. Start the default session once and keep the generation returned by `start` or `status` in the task context. The project root and session name select the JVM.
 
 ```sh
-scala_repl_add start
-scala_repl_add status
-scala_repl_add 'println(1 + 1)'
-
-scala_repl_add <<'SCALA'
-val result = 1 + 1
-println(result)
+./scala_repl_add start
+./scala_repl_add status
+./scala_repl_add init --generation GENERATION --publish 'saved:Int:input to the next step' -- <<'SCALA'
+val saved = 40
 SCALA
 
-scala_repl_add stop
+./scala_repl_add continue --generation GENERATION --require saved -- 'println(saved + 2)'
 ```
 
-`run` is an alias of the default eval (same bridge, state kept). The hook allows
-`scala_repl_add` only as the whole bash command, so for code containing a single
-quote (`'`) or shell characters outside quotes, pass it through a quoted heredoc:
+Replace `GENERATION` with the returned token. Use `init` for the first evaluation of an empty generation. For each later evaluation, use `continue` and name the bindings it reads. Repeat `--require` for several bindings. Add `--publish NAME[:TYPE[:PURPOSE]]` to register new bindings for the next call. The optional type and purpose are descriptive. The bridge checks that each published name resolves in Scala. Output goes to stdout and the session, generation and binding manifest go to stderr.
+
+If a generation or required name is invalid, the bridge rejects the request before evaluating the submitted Scala. Read `status` to discover current bindings. Rehydrate lost state with `init` only after you confirm the generation changed. A failed evaluation may have already performed side effects. Check what happened before retrying.
+
+To start fresh when a separate context is needed, choose a distinct name:
 
 ```sh
-scala_repl_add run 'println(os.read(os.pwd / "README.md"))'
-
-scala_repl_add run <<'SCALA'
-println(os.list(os.pwd).filter(_.last.startsWith(".")).size)
-SCALA
+./scala_repl_add new-session experiment
+SCALA_REPL_SESSION=experiment ./scala_repl_add status
 ```
+
+Use the same `SCALA_REPL_SESSION` value for that session's later calls. The original session remains available. The generation guard checks the names declared in the request. Scala code still needs to read those values for reuse to occur.
+
+The guarded launcher replaces bare evaluations and `eval` / `run`. If an older bridge is still running, start a distinct named session to preserve it, or stop it when its state is no longer needed.
+
+Run the session smoke test with `scala-cli run .agents/skills/scala-repl/tests/SessionSmoke.scala -- ./scala_repl_add`.
+
+## Process calls and recovery
+
+Use `os.RelPath(relative)` when joining a tracked path that contains slashes. Use a plain string for a single path segment.
+
+```scala
+val relative = ".agents/skills/scala-repl/SKILL.md"
+val path = os.pwd / os.RelPath(relative)
+require(os.exists(path), s"Missing file: $path")
+val result = os.proc("rtk", "git", "status", "--short", "--", relative)
+  .call(cwd = os.pwd, timeout = 10000L, stderr = os.Pipe, check = false)
+println(s"exit=${result.exitCode}")
+println(result.out.text())
+println(result.err.text())
+require(result.exitCode == 0)
+```
+
+- `os.proc(...).call(timeout = ...)` takes milliseconds as a `Long`. The separate `shT` helper takes seconds. Keep synchronous process calls comfortably below the REPL evaluation deadline. For a longer build, use the bridge's background build facility and check its result separately.
+- If the bridge fails to start, run `scala_repl_add status` for diagnostics. A Scala CLI cache permission denial requires the runtime's normal filesystem approval. After an evaluation timeout or reconnect, check whether the bridge kept its state and recreate only missing bindings.
+- After an interrupted mutation or a failed assertion, check the current state in a separate read-only call before retrying. For a Git commit, inspect the commit's actual file list and the remaining index/worktree status. A hook can change the tree even when the commit command names explicit paths.
+- When diagnosing missing Git diagnostics, capture both output streams and the exit code. If a proxy suppresses the details, run the specific check through `rtk proxy git`.
 
 ## Searching Scala code: use `semanticIndex`, not text scanning
 
@@ -245,8 +278,7 @@ println(usagesOf("OAuthTokenService|getOAuthToken", 40).mkString("\n"))   // fil
 println(findSymbols("CatHeadersFlow").map(i => (i.symbol, i.kind)))
 ```
 
-Run it with `scala_repl_add start` + `eval`: the index loads once (~15 s for
-`~/cat`) and stays loaded. Paths are
+The index loads on first use and stays loaded for the current JVM generation. Paths are
 relative to the repo's SemanticDB root. Text scanning is for non-Scala files
 (yml, conf, json, md).
 
@@ -254,27 +286,24 @@ Run `scala_repl_add help` to list what is preloaded (`os`, `SemanticIndex`,
 `semanticProjectRoot`, lazy `semanticIndex`, `findSymbols`, `usagesOf`, common imports) before writing code.
 
 Defaults are Scala `3.8.4` and core `0.9.1`. `os-lib` is preloaded in both the
-bridge REPL and `run` mode. For another project, set
+bridge REPL. For another project, set
 `SCALA_REPL_SCALA_VERSION` and `SCALA_REPL_CORE_VERSION` before `start`. Set
 `SCALA_REPL_ROOT` to use a root other than the current directory.
 
 The bridge keeps REPL state across calls. Compile errors and exceptions do not
 affect it. If the REPL dies (e.g. `System.exit`) or an eval exceeds the timeout
 (60 s, `SCALA_REPL_EVAL_TIMEOUT_SECONDS` at `start`), the bridge restarts it and
-reports that definitions were lost; re-send them.
+returns a new generation with an empty manifest. Check status before rehydrating state.
 
-The bridge runs one REPL from its startup directory. `eval` executes Scala with
+Each named session runs a REPL from its project root. Evaluations execute Scala with
 the current user's permissions over a private `.repl-session` socket; use only
 in a trusted workspace and do not expose the socket.
 
-Write REPL code as multi-line quoted heredocs. Run `scala_repl_add help` (also
-printed by `start`) for the preloaded helpers plus the live scala-semantic MCP
+Write REPL code as multi-line quoted heredocs. Run `scala_repl_add help` for the preloaded helpers plus the live scala-semantic MCP
 tool catalog and `SemanticIndex` API, generated at run time (cached; refreshed
 when `scalasemantic-mcp` or `mcp-tools.sc` changes).
 
-Quick one-line commands were removed: compose chains in one program instead. The bridge
-auto-starts on the first `scala_repl_add` call and keeps `val`/`def` state, so `run` is an
-alias of the default eval. `corpus: Vector[Doc]` (every text/config file, read once) and
+Compose dependent steps in one program and publish intermediate results needed by later requests. `corpus: Vector[Doc]` (every text/config file, read once) and
 `searchText(regex, limit, pathPrefix, exts)` replace grep/rg; filter and group them in Scala
 instead of piping. `help` lists the preloaded functions (generated from `repl-init.scala`)
 and examples.

@@ -10,11 +10,12 @@ export SCALA_REPL_SKILL_DIR="$SKILL_DIR"
 usage() {
   cat <<'EOF'
 Usage: scala_repl_add start|status|stop
+       scala_repl_add new-session <name>
+       scala_repl_add init --generation ID --publish NAME[:TYPE[:PURPOSE]] -- 'Scala code'
+       scala_repl_add continue --generation ID --require NAME [--publish NAME[:TYPE[:PURPOSE]]] -- 'Scala code'
        scala_repl_add index [<repo-dir>] [--force]
-       scala_repl_add [eval|run] <Scala code>    (bridge auto-starts; state is kept between calls)
-       scala_repl_add <<'SCALA'
-       <multiline Scala code>
-       SCALA
+Set SCALA_REPL_SESSION to select a named session. Quoted heredocs go after --.
+
 EOF
 }
 
@@ -38,13 +39,6 @@ index_repo() {
     echo "done: $dir"
   else
     echo "FAILED (see log): $dir"; tail -15 "$dir/target/semanticdb-index.log"; return 1
-  fi
-}
-
-ensure_bridge() {
-  if ! scala-cli run -q "$SKILL_DIR/repl-bridge.scala" -- --root "$ROOT" status >/dev/null 2>&1; then
-    echo "(starting REPL bridge, first call loads the index...)" >&2
-    scala-cli run -q "$SKILL_DIR/repl-bridge.scala" -- --root "$ROOT" start >/dev/null 2>&1 || { echo "bridge failed to start; try: scala_repl_add start" >&2; exit 1; }
   fi
 }
 
@@ -75,38 +69,40 @@ case "${1:-}" in
     usage
     exit 0
     ;;
-  run)
-    shift
-    ;;
-  start|status|stop)
+  init|continue)
     action="$1"
     shift
-    if [[ $# -ne 0 ]]; then
+    options=()
+    while [[ $# -gt 0 && "$1" != "--" ]]; do
+      if [[ $# -lt 2 ]]; then usage >&2; exit 2; fi
+      options+=("$1" "$2")
+      shift 2
+    done
+    if [[ $# -eq 0 ]]; then usage >&2; exit 2; fi
+    shift
+    if [[ $# -eq 0 && ! -t 0 ]]; then
+      code="$(cat)"
+    elif [[ $# -eq 1 ]]; then
+      code="$1"
+    else
       usage >&2
       exit 2
     fi
-    if [[ "$action" == start ]]; then print_api; echo; fi
-    exec scala-cli run "$SKILL_DIR/repl-bridge.scala" -- --root "$ROOT" "$action"
+    exec scala-cli run -q "$SKILL_DIR/repl-bridge.scala" -- --root "$ROOT" "$action" "${options[@]}" -- "$code"
     ;;
-  eval)
+  start|status|stop|new-session)
+    action="$1"
     shift
+    if [[ "$action" == new-session ]]; then
+      if [[ $# -ne 1 ]]; then usage >&2; exit 2; fi
+      export SCALA_REPL_SESSION="$1"
+      shift
+    fi
+    if [[ $# -ne 0 ]]; then usage >&2; exit 2; fi
+    exec scala-cli run -q "$SKILL_DIR/repl-bridge.scala" -- --root "$ROOT" "$action"
     ;;
-esac
-
-if [[ $# -eq 0 ]]; then
-  if [[ -t 0 ]]; then
+  *)
     usage >&2
     exit 2
-  fi
-  code="$(cat)"
-else
-  code="$*"
-fi
-
-if [[ -z "$code" ]]; then
-  usage >&2
-  exit 2
-fi
-
-ensure_bridge
-exec scala-cli run -q "$SKILL_DIR/repl-bridge.scala" -- --root "$ROOT" eval "$code"
+    ;;
+esac
