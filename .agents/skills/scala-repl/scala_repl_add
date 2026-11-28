@@ -6,6 +6,9 @@ set -euo pipefail
 SKILL_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ROOT="$(cd "${SCALA_REPL_ROOT:-$PWD}" && pwd)"
 export SCALA_REPL_SKILL_DIR="$SKILL_DIR"
+# ScalaSemantic defaults its index cache to $HOME/.local/share/scalasemantic-mcp. Keep it
+# under the workspace instead, so a run reads and writes no state outside its own tree.
+export SCALASEMANTIC_HOME="${SCALASEMANTIC_HOME:-$ROOT/.repl-session/scalasemantic}"
 
 usage() {
   cat <<'EOF'

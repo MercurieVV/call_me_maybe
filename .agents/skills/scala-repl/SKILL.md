@@ -230,6 +230,16 @@ SCALA
 
 Replace `GENERATION` with the returned token. Use `init` for the first evaluation of an empty generation. For each later evaluation, use `continue` and name the bindings it reads. Repeat `--require` for several bindings. Add `--publish NAME[:TYPE[:PURPOSE]]` to register new bindings for the next call. The optional type and purpose are descriptive. The bridge checks that each published name resolves in Scala. Output goes to stdout and the session, generation and binding manifest go to stderr.
 
+Each call is one harness turn, so a chain of one-statement calls pays a turn per statement. Compose a whole stage into a single `continue`: several statements, the loop, the subprocess calls and the final `println` that reduces them. Keep bulky intermediate values in session `val`s and publish only the bindings the next stage reads, so the reply carries the distilled result instead of the working set.
+
+```sh
+./scala_repl_add continue --generation GENERATION --require saved --publish 'total:Long:sum over the hits' -- <<'SCALA'
+val hits = os.walk(os.pwd).filter(_.ext == "scala")
+val total = hits.map(p => os.read.lines(p).count(_.contains("saved"))).sum
+println(s"${hits.size} files, $total hits")
+SCALA
+```
+
 If a generation or required name is invalid, the bridge rejects the request before evaluating the submitted Scala. Read `status` to discover current bindings. Rehydrate lost state with `init` only after you confirm the generation changed. A failed evaluation may have already performed side effects. Check what happened before retrying.
 
 To start fresh when a separate context is needed, choose a distinct name:
