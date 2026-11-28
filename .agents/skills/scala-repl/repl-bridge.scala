@@ -50,13 +50,30 @@ object ReplBridge:
     require(SessionName.matches(name), "Session must be 1–40 letters, digits, underscores or hyphens")
     name
 
+  /** The same workspace reached as `/var/folders/...` and as `/private/var/folders/...` must yield one session:
+    * macOS's TMPDIR is a symlink, and the `scala_repl_add` launcher resolves it with `cd`/`pwd` while the bridge
+    * normalizes only lexically. Canonicalize before deriving the state directory and the socket key.
+    */
+  private def canonical(root: Path): Path =
+    try root.toRealPath()
+    catch case NonFatal(_) => root.toAbsolutePath.normalize()
+
   private def paths(root: Path): SessionPaths =
-    val directory = root.resolve(".repl-session")
+    val base = canonical(root)
+    val directory = base.resolve(".repl-session")
     val stem = if sessionName == "default" then "bridge" else
       val digest = java.security.MessageDigest.getInstance("SHA-256")
         .digest(sessionName.getBytes(StandardCharsets.UTF_8))
       java.util.HexFormat.of().formatHex(digest, 0, 8)
-    SessionPaths(root, directory, directory.resolve(s"$stem.sock"), directory.resolve(s"$stem.log"))
+    // A Unix-domain socket path is capped (~104 bytes on macOS). A deep workspace such as
+    // <root>/runs/<task>-<arm>-<rep>/repo/.repl-session/bridge.sock overruns that cap and the daemon dies with
+    // "Unix domain path too long", so the socket lives in the system temp dir keyed by a hash of the root.
+    // The log and all session state stay in <root>/.repl-session, so they are saved with the workspace.
+    val key = java.security.MessageDigest.getInstance("SHA-256")
+      .digest((base.toString + "\u0000" + stem).getBytes(StandardCharsets.UTF_8))
+    val socket = Paths.get(System.getProperty("java.io.tmpdir"),
+      s"sr-${java.util.HexFormat.of().formatHex(key, 0, 10)}.sock")
+    SessionPaths(root, directory, socket, directory.resolve(s"$stem.log"))
 
   private def privatePermissions(path: Path, permissions: Set[PosixFilePermission]): Unit =
     try Files.setPosixFilePermissions(path, permissions.asJava)
