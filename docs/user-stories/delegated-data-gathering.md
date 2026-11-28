@@ -18,6 +18,7 @@ deployment choices.
 | Worker instructions | [GitHub agent](../../.github/agents/scala-repl-investigator.agent.md) | Define the read-only data worker |
 | Codex adapter | [Codex agent](../../.codex/agents/scala-repl-investigator.toml) | Register the same worker with Codex |
 | Claude Code adapter | [Claude agent](../../.claude/agents/scala-repl-investigator.md) | Register the same worker with Claude Code |
+| dsh adapter | [Worker instructions](../../.agents/skills/scala-repl/investigator.md) | Prompt-spawned worker role for dsh `subagent` and other prompt-spawned agents |
 | Scala workflow | [Scala REPL skill](../../.agents/skills/scala-repl/SKILL.md) | Runtime setup, API discovery, and text/semantic queries |
 
 The worker loads the skill on demand. Do not inject the entire skill into every
@@ -173,6 +174,9 @@ registration and permission mechanisms. See the official
 [Codex subagent documentation](https://learn.chatgpt.com/docs/agent-configuration/subagents).
 
 ## Optional shell guard
+
+See the [Scala REPL setup guide](../scala-repl-setup.md) for the global
+Codex and Claude Code configuration.
 
 A harness pre-tool hook can enforce Scala transport by rejecting shell
 commands except standalone calls to the configured Scala REPL helper. Keep
