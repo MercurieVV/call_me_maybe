@@ -446,12 +446,36 @@ object ReplBridge:
       Obj.from(fields ++ Seq("session" -> Str(sessionName), "generation" -> Str(token),
         "bindings" -> Arr.from(registered.map(_.json))))
 
+  /** A direct read of a Scala source is the thin-print pattern this bridge exists to replace: in one measured run
+    * 22 of 45 evaluations read a .scala file by hand, so a whole file or a guessed line range arrived in pieces at
+    * one turn per piece. Narrow with the SemanticDB index that is already loaded instead.
+    */
+  private def scalaReadRefusal(code: String): Option[String] =
+    val body = code.linesIterator.filterNot(_.trim.startsWith("//")).mkString("\n")
+    val namesScala = """\.sc(ala)?\b""".r.findFirstIn(body).isDefined
+    val readsDirectly = """\b(os\.read\w*|os\.walk|os\.list|show|srcs|corpus)\b""".r.findFirstIn(body).isDefined
+    if namesScala && readsDirectly then
+      Some(
+        """Reading a .scala source directly is disabled in this configuration.
+          |
+          |The project's SemanticDB index answers the same question without the whole file:
+          |  brief("regex")         every matching declaration: definition file:line, source line, owner, uses=
+          |  bodyOf("Owner.name")   the source of that one declaration, numbered and cut at its end
+          |  usagesOf("regex")      call sites of the matching symbols
+          |  findSymbols("regex")   the raw SymbolInformation for the matching symbols
+          |
+          |Start with brief("..."), then bodyOf("Owner.name") for the declaration you chose, and ask one wide
+          |question rather than several thin ones: an extra evaluation costs about as much as a whole file.
+          |Non-Scala files (docs, build files, .tsv instructions) stay readable with os.read and searchText.""".stripMargin)
+    else None
+
   private def guardedEval(repl: Repl, state: SessionState, operation: String, req: Obj): Obj =
     val generation = req("generation").str
     require(generation == state.generation, "Session generation changed. Run status and inspect surviving bindings.")
     val code = req("code").str
     require(code.trim.nonEmpty, "Provide Scala code")
     require(!code.trim.startsWith(":"), "REPL meta commands are unavailable in guarded evaluations")
+    scalaReadRefusal(code).foreach(message => require(false, message))
     val needed = req("required").arr.map(_.str).toVector
     val published = req("publish").arr.map(v => parseBinding(v.str)).toVector
     val existing = state.bindings.map(_.name).toSet

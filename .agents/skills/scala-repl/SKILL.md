@@ -242,6 +242,11 @@ SCALA
 
 ## Read in the widest useful slice
 
+A direct read of a `.scala` source inside an evaluation is refused by the bridge: `os.read`, `os.walk`, `show`,
+`srcs` or `corpus` on a Scala path returns an error that lists the semantic alternatives below. Non-Scala
+files stay readable. The reason is measured: in one benchmark run 22 of 45 evaluations hand-read a `.scala`
+file, so a file or a guessed line range arrived in pieces at one turn per piece.
+
 An extra evaluation costs about as much as a whole annotated file, so a thin print that needs a follow-up
 costs more than a broader read that answers the question once. Go widest-first:
 
