@@ -240,6 +240,23 @@ println(s"${hits.size} files, $total hits")
 SCALA
 ```
 
+## Read in the widest useful slice
+
+An extra evaluation costs about as much as a whole annotated file, so a thin print that needs a follow-up
+costs more than a broader read that answers the question once. Go widest-first:
+
+- `brief(regex, limit)` — every matching declaration with its definition file and line, its source line, its
+  owner and its usage count. One call maps a whole API surface (`brief("CanvasOps")` returned 11 members in
+  2.3 KB) and tells you which symbols matter by `uses=`.
+- `bodyOf("Owner.name")` — one declaration's source, numbered and cut at the end of its block. Use after
+  `brief` has chosen the target: 4 KB for a large method, against 13 KB for its whole file.
+- `srcs(Seq(path…), maxLinesPerFile)` — several files at once, numbered and capped, when the targets are
+  already known.
+- `show(pathEnd)` or `os.read` — whole file, last resort.
+
+Bind the wide result and print only the fields the next step reads. For a semantic question prefer
+`usagesOf`/`semanticIndex` over text search; text answers "where the string is", not "what calls it".
+
 If a generation or required name is invalid, the bridge rejects the request before evaluating the submitted Scala. Read `status` to discover current bindings. Rehydrate lost state with `init` only after you confirm the generation changed. A failed evaluation may have already performed side effects. Check what happened before retrying.
 
 To start fresh when a separate context is needed, choose a distinct name:

@@ -63,6 +63,65 @@ def show(pathEnd: String, from: Int = 1, to: Int = Int.MaxValue): Unit =
     d.lines.zipWithIndex.slice(from - 1, to).foreach((l, i) => println(s"${i + 1}: $l"))
   }
 
+// Declarations matching `regex` in one dense call: where each is defined, its owner, and how widely it is used.
+// Print this before any file; a whole annotated file costs about as much as one extra evaluation.
+def brief(regex: String, limit: Int = 40, includePackages: Boolean = false): String =
+  val rx = regex.r
+  semanticIndex.symbols.valuesIterator
+    .filter(i => semanticIndex.isGlobal(i.symbol) && !semanticIndex.isPackage(i.symbol))
+    .filter(i => includePackages || semanticIndex.isMethod(i.symbol) || semanticIndex.isType(i.symbol) || semanticIndex.isTerm(i.symbol))
+    .filter(i => rx.findFirstIn(semanticIndex.ownerChain(i.symbol).map(semanticIndex.displayName).mkString(".")).isDefined)
+    .flatMap { i =>
+      semanticIndex.occurrencesOf(i.symbol).find((_, o) => o.role.toString == "DEFINITION").map { (uri, o) =>
+        val path = withRepo(uri)
+        val line = o.range.fold(0)(_.startLine + 1)
+        val uses = semanticIndex.occurrencesOf(i.symbol).count((_, o) => o.role.toString != "DEFINITION")
+        val chain = semanticIndex.ownerChain(i.symbol).map(semanticIndex.displayName).filter(_.nonEmpty).takeRight(2).mkString(".")
+        val decl = corpus.find(_.path == path).flatMap(_.lines.lift(line - 1)).map(_.trim.take(110)).getOrElse("")
+        s"$path:$line  $decl  [$chain] uses=$uses"
+      }
+    }
+    .filterNot(_.startsWith("worktrees/"))
+    .toVector.distinct.sorted.take(limit).mkString("\n")
+
+// The source of one declaration, numbered, cut at the end of the block: the targeted alternative to a whole file.
+def bodyOf(name: String, maxLines: Int = 80): String =
+  val rx = Try(name.r).toOption
+  def qualified(i: scala.meta.internal.semanticdb.SymbolInformation): String =
+    // ownerChain returns the full chain including the symbol itself: graphx.ui.common.CanvasOps.transition
+    semanticIndex.ownerChain(i.symbol).map(semanticIndex.displayName).filter(_.nonEmpty).mkString(".")
+  val candidates = semanticIndex.symbols.valuesIterator
+    .filter(i => semanticIndex.isGlobal(i.symbol))
+    .filter(i => i.displayName == name || qualified(i) == name || qualified(i).endsWith("." + name)
+                 || rx.exists(_.findFirstIn(qualified(i)).isDefined))
+    .toVector
+  val chosen = candidates.sortBy(i => (if i.displayName == name then 0 else 1, i.symbol.length)).headOption
+  chosen.flatMap { i =>
+    semanticIndex.occurrencesOf(i.symbol).find((_, o) => o.role.toString == "DEFINITION").flatMap { (uri, o) =>
+      o.range.map { r =>
+        val path = withRepo(uri)
+        val all = Try(os.read.lines(os.Path(semanticProjectRoot) / os.RelPath(path))).getOrElse(Vector.empty)
+        val start = r.startLine
+        val indent = all.lift(start).fold(0)(_.takeWhile(_ == ' ').length)
+        val end = (start + 1 until math.min(all.size, start + maxLines))
+          .find(j => all(j).trim.nonEmpty && all(j).takeWhile(_ == ' ').length <= indent)
+          .getOrElse(math.min(all.size, start + maxLines))
+        val numbered = (start until end).map(j => s"${j + 1}: ${all(j)}").mkString("\n")
+        s"## $path:$start-$end  ${i.displayName}\n$numbered"
+      }
+    }
+  }.getOrElse(s"(no global declaration matching '$name')")
+
+// Several files, numbered and capped, in one call. Use when the target is known; prefer brief() to find targets.
+def srcs(paths: Seq[String], maxLinesPerFile: Int = 160): String =
+  paths.flatMap { p =>
+    val hit = corpus.find(d => d.path == p).orElse(corpus.find(d => d.path.endsWith(p)))
+    hit.map { d =>
+      s"## ${d.path} (${d.lines.size} lines, first $maxLinesPerFile shown)\n" +
+        d.lines.take(maxLinesPerFile).zipWithIndex.map((l, i) => s"${i + 1}: $l").mkString("\n")
+    }.orElse(Some(s"## $p: (not found in the corpus)"))
+  }.mkString("\n\n")
+
 // matches with surrounding lines, grouped per file
 def ctx(regex: String, pathPrefix: String = "", before: Int = 2, after: Int = 3, limit: Int = 20, exts: Set[String] = Set.empty): Unit =
   val rx = regex.r
