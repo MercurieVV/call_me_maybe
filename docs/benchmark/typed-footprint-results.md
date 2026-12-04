@@ -224,3 +224,21 @@ Haiku parent, no worker, one run at a time, work dir `.../scratchpad/bench/typed
 - The score gain is all build/test: D never got a test count or compile status from the old build()/sh path. Both arms answered the
   5 Markdown questions correctly in every run, so Markdown helpers change cost (fewer, smaller reads), not correctness, on this set.
 - D7 (law-generated tests: 22 run, 4 literal) is the expected trap for `testsOf`; the one run that ran `test(only = ...)` got it.
+
+## Round 8: editing task (task1), ED-old vs ED-new (2026-12-04)
+
+Task1 of the graph-explorer plan (TextDiff + Marks.shift + suites), Haiku parent, no worker, hidden specs (3 mill test commands, now
+`--no-daemon`). ED-old = old skill + Bash mill; ED-new = current skill + query index, Bash mill refused, verification via compile/test.
+Work dir `.../scratchpad/bench/ed`. Ledger after: $8.5995 of $10.60.
+
+| arm | costs | mean | hidden specs | parent requests | verifications | build output chars | wall s |
+|---|---|---:|---|---|---|---|---|
+| ED-old | 0.0223, 0.0234, 0.0227 | 0.0228 | 3/3 x3 | 17-19 | 9-11 Bash mill | 5.8-8.1K | 105-122 |
+| ED-new | 0.0232, 0.0216, 0.0248 | 0.0232 | 3/3 x3 | 15-19 | 9-11 compile/test | 5.3-6.3K | 139-155 |
+
+- No difference in cost or quality. The task is small (17-19 requests, peak context ~50K, 0 Markdown reads): build output is ~6K chars
+  of ~50K context, so compacting it cannot move cost. Verification count is the same: the model verifies as often either way.
+- ED-new is ~30 s slower: every compile/test call starts Mill without a daemon.
+- ED-old left a Mill daemon per run (Bash `mill` from the agent); the runner killed it.
+- The dsh long-horizon figures (139 turns, 24 mill calls / 110K chars, 12 Markdown reads per run) come from multi-task runs; a test of
+  the build/Markdown helpers on editing needs a task of that size (plan tasks 1-3 chained), not task1 alone.

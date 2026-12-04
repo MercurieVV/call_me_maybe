@@ -35,7 +35,7 @@ def expandHome(p: String): String = if p.startsWith("~/") then os.home.toString 
 val SpecFiles = Vector(
   "domain/code/common/test/src/graphx/domain/code/common/TextDiffSuite.scala",
   "ui/common/test/src/graphx/ui/common/MarksSuite.scala")
-val HiddenCommands = Vector(Vector("mill", "domain.code.common.test"), Vector("mill", "ui.common.test"), Vector("mill", "__.test"))
+val HiddenCommands = Vector(Vector("mill", "--no-daemon", "domain.code.common.test"), Vector("mill", "--no-daemon", "ui.common.test"), Vector("mill", "--no-daemon", "__.test"))
 val PrepareCommand = Vector("mill", "--no-daemon", "__.compile", "+", "__.test.compile", "+", "__.semanticDbData", "+", "scalaSemanticWriteClasspath")
 
 // ---- small JSON helpers --------------------------------------------------------------------------
@@ -64,16 +64,23 @@ enum Phase(val tag: String):
   case Smoke extends Phase("smoke")
   case SmokeRecon extends Phase("smoke-recon")
 
+val EdOld = "ED-old"
+val EdNew = "ED-new"
 final case class Cfg(arm: Arm, phase: Phase, rep: Int, work: os.Path, capUsd: Double, model: String, dryRun: Boolean, resumeFrom: Option[os.Path], skillDir: os.Path = SkillDir,
     qset: String = "A", chainId: String = "", pos: Int = 1, isLast: Boolean = true, steer: Boolean = false, workerEffort: Option[String] = None, variant: String = ""):
   // typed-footprint arms D and QI (both use the current skill): D = no worker, the parent evaluates in the REPL itself; QI = worker with the query index in its definition
   def direct: Boolean = variant == "D" || variant == "DJ" || variant == "DM"
   def preload: Boolean = variant == "QI" || variant == "QJ"
   // typed arms DJ and QJ (hand-back and JSON hypotheses): the index keeps its `.json` line; QJ also gets the compact hand-back (code as eval references) in the worker text
-  def json: Boolean = variant == "DJ" || variant == "QJ" || variant == "DM"
+  def json: Boolean = variant == "DJ" || variant == "QJ" || variant == "DM" || variant == EdNew
   def compact: Boolean = variant == "QJ"
   // typed arm M (MCP-direct): arm B0 plus a parent hook; no worker, no REPL, the parent may call only mcp__scala-semantic__* tools
   def mcpOnly: Boolean = variant == "M"
+  // typed task1 editing arms (parent-direct, no worker, fresh session): ED-old = skill snapshot pre-typed-20261204, the parent edits and verifies with Bash mill;
+  // ED-new = current skill and query index, Bash mill refused by the hook so verification goes through the REPL's compile/test helpers. No other refusal in either arm.
+  def edit: Boolean = variant == EdOld || variant == EdNew
+  def edNew: Boolean = variant == EdNew
+  def noWorker: Boolean = direct || mcpOnly || edit
 // kind: generic scorer for sets whose ids have no dedicated scorer (record | records | pathset); hint: the answer format shown in the prompt
 final case class Question(id: String, text: String, gold: ujson.Value, alt: Option[ujson.Value] = None, kind: String = "", hint: String = "")
 final case class Meta(runId: String, cfg: Cfg, repo: os.Path, sessionId: String, wallSeconds: Double, prepSeconds: Double,
@@ -184,9 +191,24 @@ def workerBaseFor(cfg: Cfg, text: String): R[String] =
   else if at < 0 then Left("investigator.md has no '## What to return' section")
   else Right(text.take(at) + LegacyReturn)
 
+// typed task1 editing arms: the same task prompt, no worker; the parent edits with Read/Edit/Write and may look things up in the REPL.
+// ED-old verifies with Bash mill (old skill, no index); ED-new gets the query index and verifies with compile/test (Bash mill is refused by the hook)
+def editSuffix(cfg: Cfg, index: String): String =
+  val replAdd = replAddOf(cfg.skillDir)
+  val call = if cfg.edNew then "println(members(\"Marks\"))\nprintln(callersOf(\"Marks.add\", depth = 2, scope = \"main\"))" else "println(describe(\"Marks\"))"
+  "\n\nThere are no subagents. Edit files with Edit or Write (Read a file before you change it). For lookups (symbols, usages, signatures, Markdown) the Scala REPL is available through scala_repl_add. " +
+    "The REPL session is already started and initialized: do not call start, status or init. Call it by its absolute path with a quoted heredoc and nothing else on the command (no cd, no env prefix, no pipes, no redirects):\n" +
+    s"$replAdd continue --require refs -- <<'SCALA'\n$call\nSCALA\n" +
+    s"Print several queries in one evaluation. $replAdd help lists what is preloaded.\n" +
+    (if cfg.edNew then
+       "Bash mill is refused. Verify from the REPL: compile(\"module\") and test(\"module\", only = \"Suite\") (module names as in the plan commands, e.g. domain.code.common, ui.common; \"still running\" = call again). " +
+         "For Markdown use the md helpers (mdOutline, mdSection, mdFind, ...) instead of cat or grep on .md files. Typed queries:\n" + index
+     else "Verify with Bash mill, as the plan says.")
+
 def chainSuffix(cfg: Cfg, index: String = ""): String =
   val base = "\n\nYou cannot read the repository yourself. Delegate every lookup to the investigator subagent. Quote file:line as 1-based."
   cfg.arm match
+    case Arm.F if cfg.edit => editSuffix(cfg, index)
     case Arm.F if cfg.direct => directSuffix(replAddOf(cfg.skillDir), index)
     case Arm.P if cfg.pos == 1 =>
       base + " Spawn one investigator and keep it: for every later question, in this turn and in later turns of this conversation, re-use that same investigator with SendMessage instead of spawning another. " + MsgHow
@@ -221,7 +243,7 @@ def allowed(arm: Arm, phase: Phase, skillDir: os.Path = SkillDir, direct: Boolea
   tier ++ chainTools ++ Vector("Read", "Grep", "Glob") ++ edits ++ shell
 
 // T2 parent restriction: block these tools unless the call comes from a subagent (hook input carries agent_id only then)
-def hookMatcher(phase: Phase): String = if phase == Phase.Task1 then "Grep|Glob" else "Bash|Read|Grep|Glob|Edit|Write|NotebookEdit"
+def hookMatcher(phase: Phase, edit: Boolean = false): String = if edit then "Bash" else if phase == Phase.Task1 then "Grep|Glob" else "Bash|Read|Grep|Glob|Edit|Write|NotebookEdit"
 val HookTemplate = """#!/bin/bash
 input=$(cat)
 if printf '%s' "$input" | grep -q '"agent_id"'; then
@@ -251,6 +273,34 @@ if printf '%s' "$input" | grep -q '"agent_id"'; then
   echo allow >> "@LOG@"
   # REPL heredoc calls: approve past Claude Code's brace/quote shell check (the same hook for every arm)
   if [ -x "@APPROVE@" ]; then printf '%s' "$input" | "@APPROVE@"; fi
+  exit 0
+fi
+if [ -n "@EDIT@" ]; then
+  # typed task1 arms ED-old and ED-new: the parent edits and verifies itself. REPL heredoc calls are approved (as in arm D); the only refusal is
+  # Bash mill in ED-new (verification goes through compile/test in the REPL). Everything else, Read/Edit/Write/Grep/Glob included, is untouched.
+  tool=$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)
+  cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)
+  if [ "$tool" = "Bash" ]; then
+    case "$cmd" in
+      "@REPLADD@ "*)
+        first=$(printf '%s\n' "$cmd" | head -n 1 | sed -E "s/<<'[A-Za-z_][A-Za-z0-9_]*'[[:space:]]*$//")
+        case "$first" in
+          *';'*|*'&'*|*'|'*|*'<'*|*'>'*|*'`'*|*'$('*) ;;
+          *)
+            echo allow >> "@LOG@"
+            if [ -x "@APPROVE@" ]; then printf '%s' "$input" | "@APPROVE@"; fi
+            exit 0 ;;
+        esac
+        echo allow >> "@LOG@"
+        exit 0 ;;
+    esac
+    if [ "@EDIT@" = "new" ] && printf '%s' "$cmd" | grep -Eq '(^|[[:space:];|&(/"])mill[w]?([[:space:]"]|$)'; then
+      echo block >> "@LOG@"
+      echo "Blocked: Bash mill is off for this task. Verify from the REPL: compile(\"module\") and test(\"module\", only = \"Suite\"); testsOf(\"module\") lists suites without running them (scala_repl_add help mdbuild)." >&2
+      exit 2
+    fi
+  fi
+  echo allow >> "@LOG@"
   exit 0
 fi
 if [ "@MCPONLY@" = "1" ]; then
@@ -301,9 +351,9 @@ def writeHook(cfg: Cfg, repo: os.Path, runDir: os.Path): R[Unit] =
     os.write.over(msg, SteerMessage + "\n")
     os.write.over(script, HookTemplate.replace("@LOG@", (runDir / "hook.log").toString).replace("@APPROVE@", (SkillDir / "hooks" / "approve-repl-heredoc.sh").toString)
       .replace("@STEER@", if cfg.steer then "1" else "0").replace("@MSG@", msg.toString)
-      .replace("@DIRECT@", if cfg.direct then "1" else "0").replace("@MCPONLY@", if cfg.mcpOnly then "1" else "0").replace("@REPLADD@", replAddOf(cfg.skillDir).toString))
+      .replace("@DIRECT@", if cfg.direct then "1" else "0").replace("@EDIT@", if !cfg.edit then "" else if cfg.edNew then "new" else "old").replace("@MCPONLY@", if cfg.mcpOnly then "1" else "0").replace("@REPLADD@", replAddOf(cfg.skillDir).toString))
     os.perms.set(script, "rwxr-xr-x")
-    val settings = obj("hooks" -> obj("PreToolUse" -> arr(Vector(obj("matcher" -> hookMatcher(cfg.phase),
+    val settings = obj("hooks" -> obj("PreToolUse" -> arr(Vector(obj("matcher" -> hookMatcher(cfg.phase, cfg.edit),
       "hooks" -> arr(Vector(obj("type" -> "command", "command" -> script.toString))))))))
     os.write.over(repo / ".claude" / "settings.json", ujson.write(settings, indent = 2), createFolders = true)
   }
@@ -329,8 +379,8 @@ def agentsJson(workerBase: String, repo: os.Path, skillDir: os.Path, effort: Opt
 def claudeArgs(cfg: Cfg, prompt: String, mcpFile: os.Path, agents: Option[String], resumeId: Option[String], budget: Double): Vector[String] =
   Vector("claude", "-p", prompt, "--model", cfg.model, "--effort", "medium", "--setting-sources", "project", "--strict-mcp-config",
     "--mcp-config", mcpFile.toString, "--output-format", "stream-json", "--verbose", "--max-budget-usd", f"$budget%.4f") ++
-    ("--disallowedTools" +: disallowed(cfg.arm, cfg.phase, cfg.direct || cfg.mcpOnly)) ++
-    ("--allowedTools" +: allowed(cfg.arm, cfg.phase, cfg.skillDir, cfg.direct)) ++
+    ("--disallowedTools" +: disallowed(cfg.arm, cfg.phase, cfg.noWorker)) ++
+    ("--allowedTools" +: allowed(cfg.arm, cfg.phase, cfg.skillDir, cfg.noWorker)) ++
     agents.toVector.flatMap(a => Vector("--agents", a)) ++
     resumeId.toVector.flatMap(id => Vector("--resume", id))
 
@@ -822,13 +872,19 @@ def mdBuildMetrics(runDir: os.Path, evals: Vector[Eval]): ujson.Value =
   val buildEvals = (evals.filter(e => helpersOf(e).exists(BuildHelperNames)) ++ shMill).distinct
   val logFile = runDir / "repo" / ".repl-session" / "mill-invocations.log"
   val replMills = if os.exists(logFile) then os.read.lines(logFile).count(_.trim.nonEmpty) else 0
+  val readScala = tools.filter(t => t.name == "Read" && t.input.getStr("file_path").exists(_.endsWith(".scala")))
+  val bashScala = bash.filter(t => cmd(t).contains(".scala") && MillWordRe.findFirstIn(cmd(t)).isEmpty)
+  val editCalls = tools.count(t => t.name == "Edit" || t.name == "Write")
+  val verifyEvals = (evals.filter(e => helpersOf(e).exists(Set("compile", "test", "build"))) ++ shMill).distinct
   val mdChars = mdEvals.map(_.text.length).sum + bashMd.map(_.text.length).sum + readMd.map(_.text.length).sum
   val buildChars = buildEvals.map(_.text.length).sum + bashMill.map(_.text.length).sum
   obj("replEvalChars" -> evals.map(_.text.length).sum, "evalCharsByHelper" -> numObj(perHelper.map((k, v) => k -> v.toDouble)),
     "mdEvals" -> mdEvals.size, "mdEvalChars" -> mdEvals.map(_.text.length).sum, "bashMdCalls" -> bashMd.size, "bashMdChars" -> bashMd.map(_.text.length).sum,
     "readMdCalls" -> readMd.size, "readMdChars" -> readMd.map(_.text.length).sum, "mdChars" -> mdChars,
     "buildEvals" -> buildEvals.size, "buildEvalChars" -> buildEvals.map(_.text.length).sum, "bashMillCalls" -> bashMill.size, "bashMillChars" -> bashMill.map(_.text.length).sum,
-    "buildChars" -> buildChars, "millInvocations" -> (bashMill.size + replMills + shMill.size))
+    "buildChars" -> buildChars, "millInvocations" -> (bashMill.size + replMills + shMill.size),
+    "readScalaCalls" -> readScala.size, "readScalaChars" -> readScala.map(_.text.length).sum, "bashScalaCalls" -> bashScala.size, "bashScalaChars" -> bashScala.map(_.text.length).sum,
+    "editCalls" -> editCalls, "verifyRuns" -> (bashMill.size + verifyEvals.size))
 
 // worker-side footprint of one phase: tokens, requests, text-tool bypasses of the REPL, steering denials, REPL evaluations
 def typedMetrics(runDir: os.Path, evs: Vector[ujson.Value], worker: Vector[Msg], workerNow: Vector[Eval], parent: Vector[Msg], parentNow: Vector[Eval]): ujson.Value =
@@ -895,6 +951,7 @@ def scoreRun(runDir: os.Path, qs: Vector[Question]): R[ujson.Value] =
     val denials = denialsOf(res)
     val resumedDenials = denialsOf(cfg.resumeFrom.flatMap(rf => Try(os.read(rf / "stream.jsonl")).toOption).flatMap(t => resultEvent(streamEvents(t))))
     val (armOk, armWhy) = cfg.arm match
+      case Arm.F if cfg.edit => (thisWorkerRepl == 0 && thisAgentCalls == 0, s"edit: phaseParentReplExec=$thisParentRepl phaseWorkerReplExec=$thisWorkerRepl phaseAgentCalls=$thisAgentCalls")
       case Arm.F if cfg.direct => (thisParentRepl >= 1 && thisWorkerRepl == 0 && thisAgentCalls == 0, s"direct: phaseParentReplExec=$thisParentRepl phaseWorkerReplExec=$thisWorkerRepl phaseAgentCalls=$thisAgentCalls")
       case Arm.F | Arm.P | Arm.H => (thisWorkerRepl >= 1 && thisParentRepl == 0, s"phaseWorkerReplExec=$thisWorkerRepl phaseParentReplExec=$thisParentRepl phaseAgentCalls=$thisAgentCalls sessionAgentCalls=$agentCalls workerModels=${thisWorkerModels.mkString(",")}")
       case Arm.T2 | Arm.T2F => (agentCalls >= 1 && workerRepl >= 1, s"agentCalls=$agentCalls workerReplExec=$workerRepl workerModels=${workerModels.mkString(",")}")
@@ -908,7 +965,7 @@ def scoreRun(runDir: os.Path, qs: Vector[Question]): R[ujson.Value] =
       cfg.arm match
         case Arm.B0 => tool.startsWith("mcp__scala-semantic")
         case Arm.B1 => tool.startsWith("mcp__scala-semantic") || tool == "REPL"
-        case Arm.T2 | Arm.T2F | Arm.F | Arm.P | Arm.H => (!cfg.direct && (tool == "Agent" || tool == "Task")) || (tool == "Bash" && cmd.contains("scala_repl_add"))
+        case Arm.T2 | Arm.T2F | Arm.F | Arm.P | Arm.H => (!cfg.noWorker && (tool == "Agent" || tool == "Task")) || (tool == "Bash" && cmd.contains("scala_repl_add"))
     val routeDenials = (resumedDenials ++ denials).filter(routeDenied)
     val engaged = armOk && routeDenials.isEmpty
     val why = s"$armWhy permissionDenials=${denials.size}"
@@ -988,9 +1045,9 @@ def runOne(cfg: Cfg): R[(os.Path, ujson.Value)] =
     qs <- loadQuestions(cfg.qset)
     _ <- if cfg.dryRun then Right(()) else gate(cfg.capUsd)
     quotaBefore <- quotaGuard(cfg)
-    index <- if cfg.direct || cfg.preload then attempt("query index")(indexFor(cfg, os.read(cfg.skillDir / "query-index.txt").trim)) else Right("")
+    index <- if cfg.direct || cfg.preload || cfg.edNew then attempt("query index")(indexFor(cfg, os.read(cfg.skillDir / "query-index.txt").trim)) else Right("")
     _ <- ensure(replAddOf(cfg.skillDir))
-    runId = (if cfg.arm.chain then s"${cfg.phase.tag}-${cfg.qset}-" else s"${cfg.phase.tag}-") + s"${cfg.arm}-${cfg.rep}-${System.currentTimeMillis() / 1000}"
+    runId = (if cfg.edit then s"${cfg.phase.tag}-${cfg.variant}-" else if cfg.arm.chain then s"${cfg.phase.tag}-${cfg.qset}-${cfg.arm}-" else s"${cfg.phase.tag}-${cfg.arm}-") + s"${cfg.rep}-${System.currentTimeMillis() / 1000}"
     runDir = cfg.work / runId
     _ <- attempt("mkdir runDir")(os.makeDir.all(runDir))
     plan <- if cfg.phase == Phase.Task1 then sh(Seq("git", "-C", TargetRepo.toString, "show", s"$ImplCommit:$PlanPath"), TargetRepo, merge = false) else Right("")
@@ -1000,7 +1057,7 @@ def runOne(cfg: Cfg): R[(os.Path, ujson.Value)] =
     prompt = (if cfg.phase == Phase.Task1 then task1Prompt(plan) else reconPrompt(cfg.phase, qs)) + (if cfg.arm.chain then chainSuffix(cfg, index) else if cfg.mcpOnly then McpOnlySuffix else armSuffix(cfg.arm, cfg.phase))
     mcpFile = runDir / "mcp.json"
     _ <- attempt("write mcp.json")(os.write.over(mcpFile, ujson.write(mcpConfig(cfg.arm, repo), indent = 2)))
-    agents <- if cfg.arm.worker && !cfg.direct then
+    agents <- if cfg.arm.worker && !cfg.noWorker then
       attempt("worker prompt")(os.read(cfg.skillDir / "investigator.md")).flatMap(workerBaseFor(cfg, _)).map { base =>
         val j = agentsJson(base, repo, cfg.skillDir, cfg.workerEffort, if cfg.preload then index else "")
         os.write.over(runDir / "agents.json", j)
@@ -1207,8 +1264,10 @@ def typedFlags(arm: String): R[Map[String, String]] = arm match
   case "QI" => Right(Map.empty) // Q's skill, worker definition carries the query index (Cfg.preload)
   case "DJ" => Right(Map.empty) // D + the index line about .json (Cfg.json)
   case "M" => Right(Map.empty) // MCP-direct: arm B0 (no worker, no REPL), the parent hook allows only mcp__scala-semantic__* (Cfg.mcpOnly)
+  case EdOld => Right(Map("skill-dir" -> BaselineSkill)) // task1 editing arm: old skill, parent edits and verifies with Bash mill (Cfg.edit)
+  case EdNew => Right(Map.empty) // task1 editing arm: current skill and index, Bash mill refused by the hook, verification through compile/test (Cfg.edNew)
   case "QJ" => Right(Map.empty) // QI + compact hand-back (code as eval references) + the .json line (Cfg.compact)
-  case other => Left(s"unknown typed arm $other (base|Q|QS|QSE|D|DM|QI|DJ|QJ|M)")
+  case other => Left(s"unknown typed arm $other (base|Q|QS|QSE|D|DM|QI|DJ|QJ|M|ED-old|ED-new)")
 
 def typedBrief(sc: ujson.Value): String =
   sc.get("typed").fold("") { t =>
@@ -1217,13 +1276,31 @@ def typedBrief(sc: ujson.Value): String =
   }
 
 // typed --arm base|Q|QS|QSE|D|DM|QI|DJ|QJ|M --set A|A2|B|DOC --rep n --work dir [--cap-usd 0.12] [--model haiku] [--dry-run]
+// ED-old | ED-new: plan Task 1 (editing, scored by the hidden specs) in a fresh Haiku session, no worker; --phase task1 is the default and the only phase for them.
+// Cap: every earlier task1 run in the ledger cost 0.25-0.46 (Sonnet, resumed session); +50% headroom is over 0.40, so the cap is the 0.40 maximum. runOne refuses a run when spent + cap > Ceiling.
+val EdCapUsd = "0.40"
+def isEdArm(arm: String): Boolean = arm == EdOld || arm == EdNew
+
+def edBrief(sc: ujson.Value): String =
+  val t = sc.get("typed").getOrElse(obj())
+  def n(k: String) = t.get("mdBuild").flatMap(_.getNum(k)).getOrElse(0.0).toInt
+  s" replChars=${n("replEvalChars")} readScala=${n("readScalaCalls")}/${n("readScalaChars")} md=${n("mdChars")} mill=${n("bashMillCalls")}/${n("bashMillChars")} helper=${n("buildEvalChars")} verify=${n("verifyRuns")} edits=${n("editCalls")}"
+
+def gateLine(cap: Double): String =
+  val s = spent
+  f"gate: spent $$$s%.4f + cap $$$cap%.2f = $$${s + cap}%.4f vs ceiling $$$Ceiling%.2f: " + (if s + cap > Ceiling then "REFUSE" else "ok")
+
 def cmdTyped(f: Map[String, String]): R[String] =
   for
     arm <- need(f, "arm")
     vf <- typedFlags(arm)
-    flags = f ++ vf ++ Map("arm" -> (if arm == "M" then "B0" else "F"), "phase" -> "recon", "variant" -> arm) ++ Map("model" -> f.getOrElse("model", "haiku"), "cap-usd" -> f.getOrElse("cap-usd", "0.12"))
-    res <- parseCfg(flags).flatMap(runWithRetry)
-  yield s"${arm} set=${f.getOrElse("set", "A")} " + oneLine(res._2) + typedBrief(res._2)
+    phase = f.getOrElse("phase", if isEdArm(arm) then "task1" else "recon")
+    _ <- if isEdArm(arm) && phase != "task1" then Left(s"arm $arm runs only --phase task1")
+      else if !isEdArm(arm) && phase != "recon" then Left(s"arm $arm runs only --phase recon (task1 is for ED-old|ED-new)") else Right(())
+    flags = f ++ vf ++ Map("arm" -> (if arm == "M" then "B0" else "F"), "phase" -> phase, "variant" -> arm) ++ Map("model" -> f.getOrElse("model", "haiku"), "cap-usd" -> f.getOrElse("cap-usd", if isEdArm(arm) then EdCapUsd else "0.12"))
+    cfg <- parseCfg(flags)
+    res <- runWithRetry(cfg)
+  yield s"${arm} set=${f.getOrElse("set", "A")} " + oneLine(res._2) + typedBrief(res._2) + (if isEdArm(arm) then edBrief(res._2) else "") + "\n" + gateLine(cfg.capUsd)
 
 final case class TRow(variant: String, set: String, rep: Int, cost: Double, wreq: Double, out: Double, think: Double, cw: Double, maxWP: Double, bypass: Double, denied: Double,
     evals: Double, qEvals: Double, pass: Double, of: Double, valid: Boolean, wall: Double, run: String,
@@ -1232,7 +1309,7 @@ final case class TRow(variant: String, set: String, rep: Int, cost: Double, wreq
 def tRowOf(run: ujson.Value, sc: ujson.Value): Option[TRow] =
   for
     t <- sc.get("typed").filter(_ != ujson.Null)
-    v <- run.getStr("variant").filter(_.nonEmpty)
+    v <- run.getStr("variant").filter(v => v.nonEmpty && !isEdArm(v))
   yield
     def c(k: String) = t.getNum(k).getOrElse(0.0)
     def mb(k: String) = t.get("mdBuild").flatMap(_.getNum(k)).getOrElse(0.0)
@@ -1242,6 +1319,36 @@ def tRowOf(run: ujson.Value, sc: ujson.Value): Option[TRow] =
       corr.getNum("passed").getOrElse(0.0), corr.getNum("of").getOrElse(0.0), sc("valid").bool, sc("wallSeconds").num, sc("runId").str,
       c("parentRequests"), c("parentOutputTokens"), c("parentMaxContext"), c("parentReplEvals"), c("parentReplOutputChars"),
       mb("replEvalChars"), mb("mdChars"), mb("buildChars"), mb("millInvocations"))
+
+// task1 editing arms (ED-old, ED-new): one row per run and the arm means; chars are tool-output characters (REPL = all evaluations, which include the md and compile/test helper evaluations counted again in their own columns)
+def edSection(work: os.Path): Vector[String] =
+  val runs = os.list(work).filter(os.isDir).sortBy(_.last).toVector.flatMap { d =>
+    if os.exists(d / "run.json") && os.exists(d / "score.json") then
+      for run <- parseJson(os.read(d / "run.json")); sc <- parseJson(os.read(d / "score.json")); v <- run.getStr("variant").filter(isEdArm) yield (v, sc)
+    else None
+  }
+  def hidden(sc: ujson.Value): (Double, String) =
+    val rs = sc("correctness").get("hiddenSpecs").flatMap(_.get("results")).flatMap(_.arrOpt).map(_.toVector).getOrElse(Vector.empty)
+    val ok = rs.count(_.get("pass").flatMap(_.boolOpt).contains(true))
+    val last = rs.lastOption.flatMap(_.get("counts"))
+    (ok.toDouble, s"$ok/${HiddenCommands.size} (all-tests failed ${last.flatMap(_.getNum("failed")).fold("?")(_.toInt.toString)} of ${last.flatMap(_.getNum("total")).fold("?")(_.toInt.toString)})")
+  def cols(sc: ujson.Value): Vector[Double] =
+    val t = sc("typed")
+    def m(k: String) = t.get("mdBuild").flatMap(_.getNum(k)).getOrElse(0.0)
+    def c(k: String) = t.getNum(k).getOrElse(0.0)
+    Vector(sc("cost")("ledgerCostUSD").num, c("parentRequests"), c("parentOutputTokens"), c("parentMaxContext") / 1000, m("replEvalChars"), m("readScalaChars"), m("mdChars"), m("bashMillChars"), m("buildEvalChars"),
+      m("verifyRuns"), m("millInvocations"), m("editCalls"), hidden(sc)._1, sc("wallSeconds").num)
+  val head = "| arm | rep | cost | parent req | out tok | peak ctx K | REPL chars | Read .scala chars | md chars (Read/grep/helpers) | Bash mill chars | compile/test helper chars | verify runs | mill invocations | edits | hidden pass | wall s | valid |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|"
+  def row(a: String, r: String, v: Vector[Double], hid: String, valid: String) =
+    f"| $a | $r | ${v(0)}%.3f | ${v(1)}%.1f | ${v(2)}%.0f | ${v(3)}%.0f | ${v(4)}%.0f | ${v(5)}%.0f | ${v(6)}%.0f | ${v(7)}%.0f | ${v(8)}%.0f | ${v(9)}%.1f | ${v(10)}%.1f | ${v(11)}%.1f | $hid | ${v(13)}%.0f | $valid |"
+  if runs.isEmpty then Vector.empty
+  else
+    val per = runs.sortBy((v, sc) => (v, sc("rep").num)).map((v, sc) => row(v, sc("rep").num.toInt.toString, cols(sc), hidden(sc)._2, sc("valid").bool.toString))
+    val means = runs.groupBy(_._1).toVector.sortBy(_._1).map { (v, g) =>
+      val cs = g.map((_, sc) => cols(sc)); val avg = cs.transpose.map(x => mean(x))
+      row(v, s"mean of ${g.size}", avg.toVector, f"${avg(12)}%.2f/${HiddenCommands.size}", "")
+    }
+    Vector("", "task1 editing arms (ED-old vs ED-new)", head) ++ per ++ means
 
 def cmdTypedReport(f: Map[String, String]): R[String] =
   need(f, "work").map(os.Path(_, os.pwd)).flatMap { work =>
@@ -1270,11 +1377,11 @@ def cmdTypedReport(f: Map[String, String]): R[String] =
         val dc = mean(g.map(_.cost)) / mean(base.map(_.cost)) - 1
         val ds = mean(g.map(_.pass)) - mean(base.map(_.pass))
         f"${v} on ${s}: cost ${dc * 100}%+.0f%% vs base, score ${ds}%+.2f/8 -> " + (if dc <= -0.25 && ds >= -0.5 then "meets" else "does not meet")
-      (Vector("per run", head1) ++ body1 ++ Vector("", "means", head2) ++ body2 ++ Vector("", "acceptance (cost at most base -25%, score not lower than base -0.5/8)") ++ acc).mkString("\n")
+      (Vector("per run", head1) ++ body1 ++ Vector("", "means", head2) ++ body2 ++ Vector("", "acceptance (cost at most base -25%, score not lower than base -0.5/8)") ++ acc ++ edSection(work)).mkString("\n")
     }
   }
 
-val Usage = "usage: bench-run (typed --arm base|Q|QS|QSE|D|DM|QI|DJ|QJ|M --set A|A2|B|DOC --rep n --work dir [--cap-usd 0.12] [--model haiku] [--dry-run] | typed-report --work dir | run ... [--steer] [--worker-effort low] [--variant name] [--set A|B] | chain --arm F|P|H --rep n --work dir [--sets A,A2,B] [--cap-phase 0.10] [--model haiku] [--skill-dir dir] [--smoke] [--dry-run] | report --work dir | run --arm B0|T2|T2F|B1 --phase recon|task1|smoke|smoke-recon --rep n --work dir [--cap-usd x] [--model m] [--resume-from dir] [--skill-dir dir] [--dry-run] | matrix --arms B0,T2F,B1 --reps 2,3 --work dir [--phase smoke-recon] [--cap-recon 0.6] [--cap-task1 0.45] [--dry-run] | score --run dir | ledger)"
+val Usage = "usage: bench-run (typed --arm base|Q|QS|QSE|D|DM|QI|DJ|QJ|M --set A|A2|B|DOC --rep n --work dir [--cap-usd 0.12] [--model haiku] [--dry-run] | typed --arm ED-old|ED-new [--phase task1] --rep n --work dir [--cap-usd 0.40] [--dry-run] | typed-report --work dir | run ... [--steer] [--worker-effort low] [--variant name] [--set A|B] | chain --arm F|P|H --rep n --work dir [--sets A,A2,B] [--cap-phase 0.10] [--model haiku] [--skill-dir dir] [--smoke] [--dry-run] | report --work dir | run --arm B0|T2|T2F|B1 --phase recon|task1|smoke|smoke-recon --rep n --work dir [--cap-usd x] [--model m] [--resume-from dir] [--skill-dir dir] [--dry-run] | matrix --arms B0,T2F,B1 --reps 2,3 --work dir [--phase smoke-recon] [--cap-recon 0.6] [--cap-task1 0.45] [--dry-run] | score --run dir | ledger)"
 
 @main def benchRun(args: String*): Unit =
   val res = args.toList match
