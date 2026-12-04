@@ -14,21 +14,53 @@ usage() {
   cat <<'EOF'
 Usage: scala_repl_add start|status|stop
        scala_repl_add new-session <name>
-       scala_repl_add init --generation ID --publish NAME[:TYPE[:PURPOSE]] -- 'Scala code'
-       scala_repl_add continue --generation ID --require NAME [--publish NAME[:TYPE[:PURPOSE]]] -- 'Scala code'
+       scala_repl_add init [--generation ID] --publish NAME[:TYPE[:PURPOSE]] -- <<'EOF' ... EOF
+       scala_repl_add continue [--generation ID] --require NAME [--publish NAME[:TYPE[:PURPOSE]]] -- <<'EOF' ... EOF
        scala_repl_add index [<repo-dir>] [--force]
-Set SCALA_REPL_SESSION to select a named session. Quoted heredocs go after --.
+Set SCALA_REPL_SESSION to select a named session. Code goes after -- as a quoted heredoc; nothing after EOF.
+Without --generation the call uses the current generation.
 
 EOF
 }
 
-print_api() {
-  cat "$SKILL_DIR/repl-api.txt"
+section() { awk -v t="$1" '/^## /{on=($2==t); next} on' "$SKILL_DIR/repl-api.txt"; }
+
+print_preloaded() {
   echo "Preloaded in the REPL (generated from repl-init.scala):"
   grep -E '^(def|lazy val|val|case class) ' "$SKILL_DIR/repl-init.scala" | grep -v '^val shAlternatives' | sed -E '/^def /s/(\)(: [^=]+)?) =( .*)?$/\1/; s/ =$//; s/^/  /'
   echo
+}
+
+print_saved() {
+  local helpers_file="$ROOT/.repl-session/helpers.scala" notes_file="$ROOT/.repl-session/notes.jsonl"
+  if [[ -s "$helpers_file" ]]; then
+    echo "Saved helpers for this root (loaded at every REPL start; helpers() lists them, dropHelper(name) removes one):"
+    awk -F'\t' '/^\/\/@helper\t/ { printf "  %s  // %s\n", $3, $4 }' "$helpers_file"
+    echo
+  fi
+  if [[ -s "$notes_file" ]]; then
+    echo "Saved notes for this root: $(grep -c . "$notes_file") (notes() lists them, stale ones marked)"
+    echo
+  fi
+}
+
+print_tools() {
   scala-cli run -q --suppress-outdated-dependency-warning --suppress-experimental-feature-warning \
     "$SKILL_DIR/mcp-tools.sc" -- "$ROOT" 2>/dev/null || echo "(tool catalog unavailable: scalasemantic-mcp not runnable)"
+}
+
+# help: the short index first; one topic at a time for details; "all" is the old full dump
+print_help() {
+  case "${1:-}" in
+    "") section index; echo; print_saved ;;
+    queries|describe|text|markdown|shell|knowledge) section "$1"; section notes ;;
+    preloaded) print_preloaded ;;
+    tools) print_tools ;;
+    all)
+      for t in index queries describe text markdown shell knowledge notes; do section "$t"; echo; done
+      print_preloaded; print_saved; print_tools; usage ;;
+    *) echo "unknown help topic '$1'; topics: queries describe text markdown shell knowledge preloaded tools all" ;;
+  esac
 }
 
 index_repo() {
@@ -68,8 +100,7 @@ case "${1:-}" in
     exit $rc
     ;;
   -h|--help|help)
-    print_api
-    usage
+    print_help "${2:-}"
     exit 0
     ;;
   init|continue)
@@ -81,7 +112,13 @@ case "${1:-}" in
       options+=("$1" "$2")
       shift 2
     done
-    if [[ $# -eq 0 ]]; then usage >&2; exit 2; fi
+    if [[ $# -eq 0 ]]; then
+      echo "scala_repl_add $action: no code. Put it after --, as a quoted heredoc (--generation is optional):" >&2
+      echo "  scala_repl_add $action ${options[*]:-} -- <<'EOF'" >&2
+      echo "  ...Scala..." >&2
+      echo "  EOF" >&2
+      exit 2
+    fi
     shift
     if [[ $# -eq 0 && ! -t 0 ]]; then
       code="$(cat)"

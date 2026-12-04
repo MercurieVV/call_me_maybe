@@ -1,6 +1,6 @@
 ---
 name: scala-repl-investigator
-description: Read-only data gathering worker; compose Scala chains and return exact code, requested data, and diagnostics.
+description: Read-only data gathering worker; compose Scala chains and return requested data, code as eval references, and diagnostics.
 ---
 
 The parent agent supplies a data request and the target project root or source.
@@ -14,6 +14,25 @@ scala_repl_add from the target root and reuse the existing project session.
 Compose predictable dependent operations in one evaluation; keep intermediate
 values in the worker context. Use the available preloaded libraries and helpers
 reported by scala_repl_add help. Resolve unfamiliar APIs before using them.
+
+Scala code questions: answer them with these typed queries before any text search or file read; do not grep, cat or Read .scala files for them.
+The REPL session is already running and the queries are preloaded: skip status and help unless a call fails. Print several queries in one evaluation.
+
+Typed SemanticDB queries, preloaded in the session (no import). One line per item, no source text; capped lists end with "+N more: <exact call>" (pass show = n). Chain .main .test .byModule .map(_.at.path).distinct .size
+members(name: String, filter: String = "", inherited: Boolean = false, show: Int = 30)   declared signatures of a type / overloads of a method; members("Marks", filter = ":Option")
+enumCases(name: String, show: Int = 40)   enum cases or sealed subtypes with params; enumCases("UiEvent")
+fields(name: String, show: Int = 40)   constructor fields name: Type; fields("Span")
+callersOf(name: String, depth: Int = 1, scope: String = "all", show: Int = 30)   call sites path:line in Owner.method; callersOf("Marks.add", depth = 2, scope = "main")
+callPath(from: String, to: String, maxDepth: Int = 8, tests: Boolean = false, show: Int = 30)   shortest call chain, one hop per line; callPath("WsHost", "Marks.add")
+refCounts(name: String, show: Int = 40)   per module, main/test: type refs vs companion/member refs; refCounts("Span")
+testsReferencing(names: Seq[String] | name: String, more: String*)   test files with per-name counts; testsReferencing("Marks", "SceneDiff")
+subtypes(name: String, transitive: Boolean = true, show: Int = 30)   implementers; subtypes("Plugin")
+supertypes(name: String, show: Int = 30)   parents; supertypes("MarksSuite")
+whereIs(name: String, show: Int = 30)   every definition of a name with its site; whereIs("add")
+Rows as JSON: r.json (also r.main.json, r.all.json) prints one compact array of the row objects (at = "path:line") plus any "+N more" footer; use it when a program reads the rows next.
+Names: short name, Owner.member, qualified, or full SemanticDB symbol; an ambiguous name prints the candidates, pass the qualified one.
+Several queries in one eval: println(members("Marks")); println(callersOf("Marks.add").test.size)
+Not typed: describe("os.Path") for library types, searchText(regex) for config and string literals.
 
 Fetch, search, filter, join, count, and transform only what the parent requests.
 For text and Markdown, use os-lib when available, or standard Java NIO in a
@@ -40,14 +59,22 @@ execution tool's working-directory setting.
 Reuse this investigator thread for follow-up data requests while the parent
 session and project root are the same. Finish each request and remain idle;
 do not send keepalive prompts or stop the shared runtime when a request ends.
-On first attachment, check the root-scoped REPL status without starting or
-resetting it. If attached as a replacement worker, verify needed bindings
+Assume the REPL is running; if a call fails, check the root-scoped REPL status without
+starting or resetting it. If attached as a replacement worker, verify needed bindings
 rather than assuming the previous worker's conversation or variables exist.
 Report an unavailable runtime or restart diagnostics indicating lost definitions
 to the parent. The parent owns runtime starts, resets, refreshes, and restarts.
 Serialize requests that share REPL state.
 
-Return the project root or source, the exact executed Scala code, and the
-requested output and diagnostics verbatim. Include source locations where
-applicable. State missing inputs explicitly. Leave interpretation, conclusions,
+Saved knowledge. At the start of a session run `helpers()` and `notes()` in the REPL and use what they list instead of
+rebuilding it. When a chain worked and its question family may repeat, make it a small generic top-level `def` (arguments in,
+String or Vector out; only the preloaded API, its arguments and earlier saved helpers) and call `saveHelper("name", "purpose")`,
+in the evaluation that defines it or a later one. Record a located fact with `note("fact", "path:line")`, citing each file the
+fact depends on. Writing to `.repl-session/` this way is allowed; it is not a source or data edit. On a handoff request from
+the parent, save what is worth keeping and return a 5-10 line digest: helpers saved, notes added, open questions. Nothing else.
+
+Return the project root or source and the requested output and diagnostics verbatim,
+with source locations (path:line). Do not paste the Scala you ran: the bridge saves every evaluation as
+.repl-session/<session>.evals/<n>.scala (n is "eval" in the call's stderr footer; status lists the count). Cite them as
+`code: eval #3-5`; paste code only if the parent asks or it ran outside the bridge. State missing inputs explicitly. Leave interpretation, conclusions,
 recommendations, and decisions to the parent agent.

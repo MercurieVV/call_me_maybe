@@ -131,6 +131,11 @@ method_signature(symbol = "<returned symbol>", detailed = true)
 members(symbol = "<returned symbol>", include = ["declared"], detailed = true)
 ```
 
+Note: scala-semantic MCP reports 0-based line numbers in `uri:line:col` positions and in
+`document_outline`; add 1 before quoting a line to a user or editing by line. Also,
+`semanticIndex.occurrencesOf` may contain duplicates on Mill projects (one SemanticDB copy per
+output dir); the preloaded helpers (`usagesOf`, `brief`, `bodyOf`) de-duplicate them.
+
 MCP tool schemas describe only those tools, not the Scala library. Use
 `scalasemantic-core` only as Scala code in the REPL—never through handcrafted
 JSON/JSON-RPC or the `scalasemantic-mcp` server/CLI. Loading this skill does not
@@ -216,7 +221,7 @@ is Scala composition inside the REPL, not the MCP `batch` tool.
 
 ## REPL automation
 
-Use the project's `./scala_repl_add` launcher. Start the default session once and keep the generation returned by `start` or `status` in the task context. The project root and session name select the JVM.
+Use the project's `./scala_repl_add` launcher. Start the default session once. The project root and session name select the JVM. `--generation` is optional: without it a call runs against the current generation (the `--require` check still catches lost bindings); pass the token from `start` or `status` when a call must fail if the REPL restarted meanwhile.
 
 ```sh
 ./scala_repl_add start
@@ -225,10 +230,12 @@ Use the project's `./scala_repl_add` launcher. Start the default session once an
 val saved = 40
 SCALA
 
-./scala_repl_add continue --generation GENERATION --require saved -- 'println(saved + 2)'
+./scala_repl_add continue --require saved -- <<'SCALA'
+println(saved + 2)
+SCALA
 ```
 
-Replace `GENERATION` with the returned token. Use `init` for the first evaluation of an empty generation. For each later evaluation, use `continue` and name the bindings it reads. Repeat `--require` for several bindings. Add `--publish NAME[:TYPE[:PURPOSE]]` to register new bindings for the next call. The optional type and purpose are descriptive. The bridge checks that each published name resolves in Scala. Output goes to stdout and the session, generation and binding manifest go to stderr.
+Replace `GENERATION` with the returned token, or leave `--generation` out. Use `init` for the first evaluation of an empty generation. For each later evaluation, use `continue` and name the bindings it reads. Repeat `--require` for several bindings. Add `--publish NAME[:TYPE[:PURPOSE]]` to register new bindings for the next call. The optional type and purpose are descriptive. The bridge checks that each published name resolves in Scala. Output goes to stdout and the session, generation and binding manifest go to stderr.
 
 Each call is one harness turn, so a chain of one-statement calls pays a turn per statement. Compose a whole stage into a single `continue`: several statements, the loop, the subprocess calls and the final `println` that reduces them. Keep bulky intermediate values in session `val`s and publish only the bindings the next stage reads, so the reply carries the distilled result instead of the working set.
 
@@ -239,6 +246,21 @@ val total = hits.map(p => os.read.lines(p).count(_.contains("saved"))).sum
 println(s"${hits.size} files, $total hits")
 SCALA
 ```
+
+## Code questions: answer-shaped queries first
+
+For a question about Scala symbols, call the typed SemanticDB queries instead of text search or file reads. Each prints one
+short line per item with a repo-relative `path:line`, never source text, and a "+N more: <exact next call>" footer when capped:
+`members(name)`, `enumCases(name)`, `fields(name)`, `callersOf(name, depth, scope)` (enclosing method from SemanticDB ranges),
+`callPath(from, to)`, `refCounts(name)` (module, main/test, type vs companion refs), `testsReferencing(names*)`,
+`subtypes`/`supertypes`, `whereIs`. A name is short, `Owner.member`, qualified or a full SemanticDB symbol; an ambiguous
+one returns a one-line candidate list. Results are `Qr[A]` (an immutable Seq): `.main`, `.test`, `.byModule`, `.map`, `.size`.
+Several queries fit one evaluation. `r.json` prints the rows as one compact JSON array (`at` = "path:line"; `r.all.json` for every row). Every evaluation is saved as `.repl-session/<session>.evals/<n>.scala` (n = `eval` in the stderr footer): cite `eval #n`, do not re-paste code.
+
+**Routing.** Typed queries first: if the question maps onto the typed queries (query-index.txt: members, enumCases, fields, callersOf, callPath, refCounts, testsReferencing, subtypes, supertypes, whereIs), run them yourself with scala_repl_add in 1-3 evaluations; no worker. Round 4 (Haiku, 8 questions): parent-direct -53% cost vs worker, 8/8; worker with preloaded index -15%. Delegate to the investigator for open-ended searches, many-step exploration, or output that would be large. The worker gets the index preloaded and skips status/help.
+
+`scala_repl_add help` prints a short index; `help <topic>` (queries, describe, text, markdown,
+shell, knowledge, preloaded, tools, all) prints the details. Code: `queries.scala`; tests: `scala-cli run .agents/skills/scala-repl/tests/QueryTests.scala`.
 
 ## Read in the widest useful slice
 
@@ -255,6 +277,26 @@ costs more than a broader read that answers the question once. Go widest-first:
   2.3 KB) and tells you which symbols matter by `uses=`.
 - `bodyOf("Owner.name")` — one declaration's source, numbered and cut at the end of its block. Use after
   `brief` has chosen the target: 4 KB for a large method, against 13 KB for its whole file.
+- `describe("Marks")` — the callable members of a project class, trait or object as one signature per line, 20 per
+  page; the footer carries the exact next call (`describe("Marks", page = 2)`). Narrow with `filter = "regex"` (member
+  name) or `filter = ":Option"` (return type). `describeSym("pkg/Marks.")` takes an exact symbol, `describe(value)` a
+  value's class. Library types work the same way (from TASTy on the REPL classpath, Java reflection as fallback):
+  `describe("os.Path")`, `describe("(String, Int)")`, `describe("Vector[Int]")` (type arguments fill the parameters),
+  `describe(someValue)` (the public API type above the runtime class, e.g. Vector, not Vector1). Short names try
+  scala, collection, util, java.lang, os, semanticdb in that order; the header shows the full name. The first
+  library lookup builds the classpath index (about 1 s), later ones take milliseconds. A compile error "value x is not
+  a member of T" or "Not found: x" already ends with the nearest real members or names (at most 400 characters; for
+  tuples, generics and library types too), so read it before asking again.
+  Extension methods and given instances for the type come with it, after the members, as `ext (s: String) def toTitle: String  // owner`
+  and `given Show[Span]  // owner` (`// StringOps via Predef.augmentString` for a conversion or implicit class): the implicit scope
+  (companions of the type, its parents and type arguments, package objects) and what the session imported (Predef,
+  CollectionConverters, and the `import` lines you evaluated). One footer line, `… ext: describeExt("Vector")`, names the
+  classpath-wide call: `describeExt("String", filter = "^to")` and `describeGivens("Span")` list every scope (about 3 s the
+  first time, milliseconds after) and mark lines that exist only behind a missing import with `[import os.Path.*]`. A
+  "not a member" error also names near extension methods, and the import when one exists. A tuple receiver names the element
+  that has the member (`(String, Span) has no until; _2: Span does → x._2.until`) and `+` on a non-String says to use `s"…$x…"`.
+  Project classes are not on the REPL classpath unless `SCALA_REPL_EXTRA_CLASSPATH=<classes dirs, ':'-separated>` was
+  set when the session started; without it only indexed types that the REPL can already load get the member hint.
 - `srcs(Seq(path…), maxLinesPerFile)` — several files at once, numbered and capped, when the targets are
   already known.
 - `show(pathEnd)` or `os.read` — whole file, last resort.
@@ -276,6 +318,8 @@ Use the same `SCALA_REPL_SESSION` value for that session's later calls. The orig
 The guarded launcher replaces bare evaluations and `eval` / `run`. If an older bridge is still running, start a distinct named session to preserve it, or stop it when its state is no longer needed.
 
 Run the session smoke test with `scala-cli run .agents/skills/scala-repl/tests/SessionSmoke.scala -- ./scala_repl_add`.
+
+Saved knowledge: `saveHelper(name, purpose)` keeps a compiled top-level definition that the bridge reloads at every REPL start (`helpers()`, `dropHelper(name)`; a helper that no longer compiles is skipped and listed), and `note(text, "path:line")` / `notes(filter, prune)` keep facts that show STALE once a cited file changes; both live in `<root>/.repl-session/`, shared by every session of the root, and `scala_repl_add help` lists them (tests: `scala-cli run .agents/skills/scala-repl/tests/KnowledgeTests.scala`).
 
 ## Process calls and recovery
 
@@ -331,7 +375,11 @@ Each named session runs a REPL from its project root. Evaluations execute Scala 
 the current user's permissions over a private `.repl-session` socket; use only
 in a trusted workspace and do not expose the socket.
 
-Write REPL code as multi-line quoted heredocs. Run `scala_repl_add help` for the preloaded helpers plus the live scala-semantic MCP
+Write REPL code as multi-line quoted heredocs (`-- <<'SCALA'` … `SCALA`), with nothing after the closing line. In Claude Code,
+Scala braces next to quotes trip the shell checks ("Contains brace with quote character") even when `scala_repl_add` is
+allowed; `hooks/approve-repl-heredoc.sh` is a PreToolUse(Bash) hook that approves exactly this heredoc shape and nothing
+else (install line in its header; tests: `bash tests/approve-hook-tests.sh`). Calling a Map or Seq value with `()`
+(`semanticIndex.symbols()`) gets a one-line hint to drop the parentheses. Run `scala_repl_add help` for the preloaded helpers plus the live scala-semantic MCP
 tool catalog and `SemanticIndex` API, generated at run time (cached; refreshed
 when `scalasemantic-mcp` or `mcp-tools.sc` changes).
 

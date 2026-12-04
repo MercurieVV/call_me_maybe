@@ -1,0 +1,194 @@
+{
+  "target": "graph-explorer",
+  "commit": "8de661c",
+  "set": "B",
+  "builtWith": "mill __.compile + __.test.compile + __.semanticDbData + scalaSemanticWriteClasspath",
+  "derivedWith": "scala-repl REPL (semanticIndex occurrences, de-duplicated) on a prepared export of 8de661c, 2026-12-04; method validated by reproducing recon-8de661c.json Q7, Q7 altGold and Q8 exactly. Other modules of the repo (viewer/common, viewer/details/browser, viewer/arhitecture, graph/*, protocol/*, host, server/details/semanticdb).",
+  "scoring": "Q1-Q4, Q6: exact match of the listed facts (symbols, file:line, types); Q5: recall of the gold hops (pass iff 1.0, extras recorded as unsupported); Q7: exact counts equal to gold or altGold; Q8: precision and recall >= 0.9 on the file set. A claim not in gold counts as unsupported.",
+  "questions": [
+    {
+      "id": "Q1",
+      "depth": "d1",
+      "q": "List every method of the object graphx.protocol.Minting with its full signature.",
+      "gold": [
+        "def subscription(n: Long): SubscriptionId",
+        "def request(n: Long): RequestId"
+      ],
+      "queries": [
+        "source Minting.scala:7-8"
+      ]
+    },
+    {
+      "id": "Q2",
+      "depth": "d1",
+      "q": "List all cases of the enum graphx.model.Conflict.",
+      "gold": [
+        "NodeExists",
+        "NodeMissing",
+        "NodeMismatch",
+        "HasIncidentEdges",
+        "FieldMismatch",
+        "EdgeExists",
+        "EdgeMissing",
+        "EdgeMismatch",
+        "DanglingEdge",
+        "ReadOnly",
+        "WriteFailed"
+      ],
+      "queries": [
+        "source Model.scala:32-52"
+      ]
+    },
+    {
+      "id": "Q3",
+      "depth": "d2",
+      "q": "Which Layers type does LayerLinks use: fully qualified symbol, defining file:line, and its fields with types?",
+      "gold": {
+        "symbol": "graphx/model/Layers#",
+        "at": "graph/arhitecture/src/graphx/model/Layer.scala:26",
+        "fields": [
+          "ordered: Vector[Layer]",
+          "links: Vector[LayerLink]"
+        ]
+      },
+      "queries": [
+        "occurrences DEFINITION graphx/model/Layers#"
+      ]
+    },
+    {
+      "id": "Q4",
+      "depth": "d2",
+      "q": "Where are Codecs.encodeClient / Codecs.decodeServer called from non-test code? Give file:line and the enclosing method.",
+      "gold": [
+        {
+          "call": "Codecs.encodeClient",
+          "at": "viewer/details/browser/src/graphx/viewer/details/browser/Main.scala:18",
+          "in": "graphx/viewer/details/browser/Main.main()."
+        },
+        {
+          "call": "Codecs.decodeServer",
+          "at": "viewer/details/browser/src/graphx/viewer/details/browser/Main.scala:20",
+          "in": "graphx/viewer/details/browser/Main.main()."
+        }
+      ],
+      "queries": [
+        "REFERENCE occurrences of Codecs.encodeClient()./decodeServer(), non-test; text cross-check agrees"
+      ]
+    },
+    {
+      "id": "Q5",
+      "depth": "d5+",
+      "q": "Give the call chain from Main.run (host/src/graphx/host/Main.scala) to the SemanticDbGraph.fromDocuments call made inside SemanticDbAdapter, as the 1-based call-site line of each hop, in order.",
+      "gold": [
+        {
+          "step": "Main.run calls Sources.semanticDb (3-argument overload)",
+          "at": "host/src/graphx/host/Main.scala:103",
+          "in": "graphx/host/Main.run()."
+        },
+        {
+          "step": "Sources.semanticDb calls SemanticDbAdapter.create",
+          "at": "host/src/graphx/host/Sources.scala:107",
+          "in": "graphx/host/Sources.semanticDb()."
+        },
+        {
+          "step": "SemanticDbAdapter.create reads the index (first read)",
+          "at": "server/details/semanticdb/src/graphx/server/details/semanticdb/SemanticDbAdapter.scala:60",
+          "in": "graphx/server/details/semanticdb/SemanticDbAdapter.create().",
+          "optional": true
+        },
+        {
+          "step": "SemanticDbAdapter.create reads the index again in refresh",
+          "at": "server/details/semanticdb/src/graphx/server/details/semanticdb/SemanticDbAdapter.scala:64",
+          "in": "graphx/server/details/semanticdb/SemanticDbAdapter.create().",
+          "optional": true
+        },
+        {
+          "step": "SemanticDbAdapter.read calls SemanticDbGraph.fromDocuments",
+          "at": "server/details/semanticdb/src/graphx/server/details/semanticdb/SemanticDbAdapter.scala:142",
+          "in": "graphx/server/details/semanticdb/SemanticDbAdapter.read()."
+        }
+      ],
+      "queries": [
+        "find_usages Sources.semanticDb / SemanticDbAdapter.create / SemanticDbAdapter.read / SemanticDbGraph.fromDocuments"
+      ]
+    },
+    {
+      "id": "Q6",
+      "depth": "d3",
+      "q": "Which non-test methods call LayerLinks.problems or LayerLinks.violations, up to two levels of callers?",
+      "gold": {
+        "nonTestCallers": [],
+        "note": "only tests call them (LayerLinksSuite and others). ClientStore.violations is a different method; naming it is an unsupported claim."
+      },
+      "queries": [
+        "REFERENCE occurrences of LayerLinks.problems()/violations(): none outside tests; text cross-check agrees"
+      ]
+    },
+    {
+      "id": "Q7",
+      "depth": "bulk",
+      "q": "Count references to the class type DrawList (symbol DrawList#), not companion-object calls such as DrawList(a, b), per module, split into main and test sources.",
+      "gold": {
+        "viewer/arhitecture [main]": 1,
+        "viewer/common [main]": 15,
+        "viewer/common [test]": 8,
+        "viewer/details/browser [main]": 1,
+        "viewer/details/ws [main]": 5,
+        "viewer/details/ws [test]": 3
+      },
+      "queries": [
+        "REFERENCE occurrences of graphx/viewer/arhitecture/DrawList#, grouped by module"
+      ],
+      "altGold": {
+        "viewer/arhitecture [main]": 1,
+        "viewer/common [main]": 16,
+        "viewer/common [test]": 9,
+        "viewer/details/browser [main]": 1,
+        "viewer/details/ws [main]": 6,
+        "viewer/details/ws [test]": 3
+      }
+    },
+    {
+      "id": "Q8",
+      "depth": "bulk d5+",
+      "q": "Which test source files reference InMemorySource, SourceCore, LayerLinks or Loop (graphx.system.details.loop.Loop)?",
+      "gold": [
+        "client/arhitecture/test/src/graphx/client/arhitecture/ExplorerLaws.scala",
+        "client/details/remote/test/src/graphx/client/details/remote/RemoteSourceLawsSuite.scala",
+        "client/details/remote/test/src/graphx/client/details/remote/WireSuite.scala",
+        "client/details/session/test/src/graphx/client/details/session/ExplorerSessionSuite.scala",
+        "domain/code/common/test/src/graphx/domain/code/common/CodeLayersSuite.scala",
+        "graph/common/test/src/graphx/graph/common/LayerLinksSuite.scala",
+        "host/test/src/graphx/host/RealIndexSuite.scala",
+        "protocol/arhitecture/test/src/graphx/protocol/GraphSourceLaws.scala",
+        "server/common/test/src/graphx/server/common/ContainmentQueriesSuite.scala",
+        "server/common/test/src/graphx/server/common/OutlineSuite.scala",
+        "server/common/test/src/graphx/server/common/QueryKindsSuite.scala",
+        "server/common/test/src/graphx/server/common/SourceCoreSuite.scala",
+        "server/details/memory/test/src/graphx/server/details/memory/AggregateSourceSuite.scala",
+        "server/details/memory/test/src/graphx/server/details/memory/InMemorySourceLawsSuite.scala",
+        "server/details/memory/test/src/graphx/server/details/memory/InMemorySourceSuite.scala",
+        "server/details/semanticdb/test/src/graphx/server/details/semanticdb/SemanticDbAdapterSuite.scala",
+        "server/details/semanticdb/test/src/graphx/server/details/semanticdb/SemanticDbModulesSuite.scala",
+        "system/details/loop/test/src/graphx/system/details/loop/HostedSuite.scala",
+        "system/details/loop/test/src/graphx/system/details/loop/LoopSuite.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/EnvContractSuites.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/Fire.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/NestedDiveSuite.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/SerialSessionSuite.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/SourceEnvSuite.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/SourceLoopSuite.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/TreeFixture.scala",
+        "viewer/details/ws/test/src/graphx/viewer/details/ws/InlineSites.scala",
+        "viewer/details/ws/test/src/graphx/viewer/details/ws/SessionSuite.scala"
+      ],
+      "queries": [
+        "REFERENCE occurrences of InMemorySource., SourceCore., LayerLinks., system.details.loop.Loop., test paths only; text grep -l cross-check identical"
+      ]
+    }
+  ],
+  "positions": "1-based lines.",
+  "revisions": [
+    "2026-12-04: created for docs/plans/persistent-worker.md phase 4. Same question families and scorers as set A; Q5 hops marked optional are accepted, never counted as unsupported."
+  ]
+}

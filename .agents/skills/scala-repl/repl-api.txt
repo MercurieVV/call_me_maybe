@@ -1,11 +1,49 @@
-Use status to reuse an existing session and discover its generation and bindings.
-Use start for an absent default session. Initialize with init --generation ID --publish NAME -- and continue with
-continue --generation ID --require NAME --. Pass one Scala argument or a quoted heredoc after --.
-Use new-session NAME for a distinct session; select it with SCALA_REPL_SESSION=NAME.
-Compose the whole chain in one program and println only the compact result. Filter, group and sort in Scala;
-never pipe, redirect to files, or call grep/rg/sed/awk.
+## index
+scala_repl_add help [topic]   topics: queries describe text markdown shell knowledge preloaded tools all
+Run: start (once) or status; init for the first eval, continue --require NAME -- <<'SCALA' ... SCALA after it (quoted heredoc, nothing after
+the closing line; no pipes, redirects, grep/rg/sed/cat/awk). Filter, group and sort in Scala; println the compact result.
+Scala code questions: call these first (SemanticDB, exact; one line per item, no source text, "+N more: <exact next call>" when capped).
+Several can print in one eval.
+  members("Marks")                                   signatures; filter = ":Option" (return type), inherited = true
+  enumCases("UiEvent")   fields("Span")              enum cases / constructor fields with the definition site
+  callersOf("Marks.add", depth = 2, scope = "main")  call sites as path:line in Owner.method; chain .main .test .byModule
+  callPath("WsHost", "Marks.add")                    shortest call chain, one hop per line; follows calls, method values, implicit args, override dispatch, case-class hand-offs
+  refCounts("Span")                                  per module, main/test, type refs vs companion/member refs
+  testsReferencing("Marks", "SceneDiff")             test files with per-name counts
+  subtypes("Plugin")  supertypes("X")  whereIs("add")   implementers; parents; every definition of a name with its site
+Names: short name, Owner.member, qualified name or full SemanticDB symbol; an ambiguous one prints one candidate line, pick from it.
+Results are typed Vectors (.map .filter .size .head .main .test .byModule). Text search (searchText, ctx) is for config and string literals.
+Also: describe("os.Path") library types, brief(regex), bodyOf("Owner.name"), note/saveHelper. Details: help queries | describe | text | markdown | shell | knowledge
 
-Examples:
+## queries
+Code navigation over the SemanticDB index, one call per question. Items are typed (At, Caller, Step, RefCount, TestHit, Sub, Def, Case, Field, Sig);
+each prints as one line. Capped lists end with "+N more: callersOf(..., show = 80)"; pass show = n to print more.
+  members(name, filter = "", inherited = false, show = 30)        declared signatures of a type, or the overloads of one method
+  enumCases(name)      fields(name)                               enum cases (or direct subtypes of a sealed type) with parameters; constructor parameters name: Type
+  callersOf(name, depth = 1, scope = "all"|"main"|"test")         references (imports excluded) with the enclosing definition from SemanticDB ranges;
+                                                                  depth 2 adds callers of those definitions; a class name includes its constructors
+  callPath(from, to, maxDepth = 8, tests = false)                 BFS over references inside definitions; a type as start/goal means its members;
+                                                                  override dispatch and "(data hand-off: T ...)" hops (a case class built in one def, matched/read in another) are flagged; with no path: partial chains from both ends and the missing edge
+  refCounts(name)                                                 module [main|test] type=N term=M total=T; type = Foo# refs, term = companion or member refs; (imports in total: K)
+  testsReferencing("A", "B", ...)                                 test files that reference the symbols; path  A=2 B=1
+  subtypes(name, transitive = true)  supertypes(name)  whereIs(name)
+Name resolution: exact SemanticDB symbol ("pkg/Marks#" is the type only), else Owner.member / qualified suffix, else short name (types win over members).
+  Ambiguity returns the candidates: "x" is ambiguous (2): a.Foo.x (def) | b.Bar.x (def); pass the qualified name.
+Rows as JSON: r.json, r.all.json = one compact array of the row objects (at = "path:line").
+Every evaluation is saved as .repl-session/<session>.evals/<n>.scala (default session: bridge.evals); n is "eval" in the stderr footer and in status ("evals"). Hand back "code: eval #n" instead of pasting code.
+Chaining: r.main / r.test filter by source set, r.byModule counts per module, r.map(_.at.path).distinct, r.size; callersOf("X").test.map(_.at.path).distinct.
+Main/test: a test directory before src (ui/common/test/src) or right after it (P/src/test/scala); module = path up to src/test/main.
+Facts to remember: the static graph stops at callbacks and function values; read the note it prints and continue with callersOf on the names it lists.
+
+## describe
+  println(describe("Marks")); println(describe("Marks", filter = ":Option", page = 2)); println(describeSym("pkg/Marks."))
+  library types too: describe("os.Path"), describe("(String, Int)"), describe("Vector[Int]", filter = "^map"), describe(someValue)
+  extension methods and givens: describe lists implicit + imported scope (ext (s: String) def toTitle: String  // owner); the footer's
+  describeExt("String", filter = "^to") / describeGivens("Span") scan every scope (first call ~3 s) and name the missing import
+  brief("CanvasOps")        declarations matching a regex with file:line, owner and use counts
+  bodyOf("Owner.name")      one declaration's source, numbered
+
+## text
   // who uses a class/method, grouped by file
   usagesOf("OauthTokenService", 500).groupBy(_.takeWhile(_ != ':')).view.mapValues(_.size).toSeq.sortBy(-_._2).foreach(println)
   // find a symbol, then its owner chain and reference count
@@ -20,6 +58,12 @@ Examples:
   show("sessions-api/reference.conf", 1, 60)
   // nearest definition for any line you found yourself
   enclosing("P-Foo/src/main/scala/com/x/Bar.scala", 120)
+  Use semanticIndex/findSymbols/usagesOf for Scala code questions BEFORE text search. Text search is for config, string literals and keys.
+  git worktrees (<root>/worktrees) are excluded from corpus and usagesOf (usagesOf(..., worktrees = true)). Do not use os.proc grep/rg/find/sed/awk.
+  Repo has no SemanticDB? Do not text-scan: run `scala_repl_add index <repo-dir>` (sbt compile with SemanticDB, ~5 min, run it in async mode),
+  then explicitly stop and start the session to reload the index. `index --force` rebuilds after source changes.
+
+## markdown
   // Markdown files, headings (ATX/Setext) and links, with one-based source lines
   mdFiles("docs/")
   mdSearchHeadings("(?i)session|lifecycle", pathPrefix = "docs/")
@@ -51,6 +95,8 @@ Examples:
     mdLinks(path).flatMap(link =>
       mdResolveLocalLink(path, link.target).map(resolved =>
         (path, link.line, link.target, resolved, os.exists(os.Path(semanticProjectRoot) / os.RelPath(resolved))))))
+
+## shell
   // external commands (git, gh, aws, az, psql) return "exit=N" + output as a String; shT(120, ...) is not allowed over 60 s
   println(sh("aws", "sts", "get-caller-identity", "--profile", "prod"))
   println(decodeAs[(state: String, title: String)](sh("gh", "api", "repos/o/r/pulls/1").linesIterator.drop(1).mkString("\n")))
@@ -59,15 +105,12 @@ Examples:
   println(gitDiff("origin/master", "HEAD", "P-Foo/src"))
   // long builds run in the background; call buildResult() again until it stops saying "still running"
   build("sbt", "-batch", "Test/compile"); println(buildResult())
+  Never poll with Thread.sleep or temp files: use sh/build/buildResult. circe is available: decodeAs[T](text) with case classes or named tuples, parseJson(text).
 
-Notes: os (os-lib), Try, Using and CollectionConverters.* are imported. semanticIndex is lazy and covers the compiled
-SemanticDB of every repo under the root (SemanticIndex: symbols, occurrencesOf, info, ownerChain, ...).
+## knowledge
+Saved knowledge (per root, .repl-session/): saveHelper("name", "purpose") keeps the compiled top-level def/val/object/class named name (reloaded at every REPL start;
+helpers(), dropHelper(name)); note("fact", "path:line") / notes(filter, prune = true) keep facts, stale once a cited file changes. Run helpers() and notes() first.
 
-Rules:
-  Use semanticIndex/findSymbols/usagesOf for Scala code questions (who calls/uses/builds X) BEFORE text search.
-  Text search (corpus/searchText/ctx) is for config, string literals and keys; then switch to usagesOf on the
-  enclosing symbol. git worktrees (<root>/worktrees) are excluded from corpus and usagesOf (usagesOf(..., worktrees = true)).
-  Do not use os.proc grep/rg/find/sed/awk. Never poll with Thread.sleep or temp files: use sh/build/buildResult. circe is available: decodeAs[T](text) with case classes or named tuples, parseJson(text).
-  Repo has no SemanticDB? Do not text-scan: run `scala_repl_add index <repo-dir>` (sbt compile with SemanticDB,
-  ~5 min, run it in async mode), then explicitly stop and start the session to reload the index.
-  `index --force` rebuilds after source changes.
+## notes
+os (os-lib), Try, Using and CollectionConverters.* are imported. semanticIndex is lazy and covers the compiled SemanticDB of every repo under the root
+(SemanticIndex: symbols, occurrencesOf, info, ownerChain, ...).

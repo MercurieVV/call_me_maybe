@@ -6,6 +6,7 @@ import io.circe.generic.auto.*
 
 val semanticProjectRoot = java.nio.file.Paths.get(".").toAbsolutePath.normalize().toString
 lazy val semanticIndex = SemanticIndex.fromProject(semanticProjectRoot)
+lazy val analyzer = com.github.mercurievv.scalasemantic.analysis.Analyzer(semanticIndex, None, None)
 
 def findSymbols(regex: String): Vector[scala.meta.internal.semanticdb.SymbolInformation] =
   val rx = regex.r
@@ -15,9 +16,14 @@ lazy val repoDirs = os.list(os.Path(semanticProjectRoot)).filter(os.isDir).map(_
 def withRepo(uri: String): String =
   repoDirs.find(r => os.exists(os.Path(semanticProjectRoot) / r / os.RelPath(uri))).fold(uri)(r => s"$r/$uri")
 
+// occurrencesOf holds one copy per Mill output dir; keep one per (uri, symbol, start line, start char, role)
+def occurrencesOfDistinct(sym: String) =
+  semanticIndex.occurrencesOf(sym).toVector.distinctBy((uri, o) =>
+    (uri, o.symbol, o.range.map(r => (r.startLine, r.startCharacter)), o.role.toString))
+
 def usagesOf(regex: String, limit: Int = 50, worktrees: Boolean = false): Vector[String] =
   findSymbols(regex).flatMap { i =>
-    semanticIndex.occurrencesOf(i.symbol).map((uri, o) => (withRepo(uri), o, i))
+    occurrencesOfDistinct(i.symbol).map((uri, o) => (withRepo(uri), o, i))
   }.filter((p, _, _) => worktrees || !p.startsWith("worktrees/"))
     .map((p, o, i) => s"$p:${o.range.fold(0)(_.startLine + 1)} ${o.role} ${i.displayName}")
     .take(limit)
@@ -72,10 +78,10 @@ def brief(regex: String, limit: Int = 40, includePackages: Boolean = false): Str
     .filter(i => includePackages || semanticIndex.isMethod(i.symbol) || semanticIndex.isType(i.symbol) || semanticIndex.isTerm(i.symbol))
     .filter(i => rx.findFirstIn(semanticIndex.ownerChain(i.symbol).map(semanticIndex.displayName).mkString(".")).isDefined)
     .flatMap { i =>
-      semanticIndex.occurrencesOf(i.symbol).find((_, o) => o.role.toString == "DEFINITION").map { (uri, o) =>
+      occurrencesOfDistinct(i.symbol).find((_, o) => o.role.toString == "DEFINITION").map { (uri, o) =>
         val path = withRepo(uri)
         val line = o.range.fold(0)(_.startLine + 1)
-        val uses = semanticIndex.occurrencesOf(i.symbol).count((_, o) => o.role.toString != "DEFINITION")
+        val uses = occurrencesOfDistinct(i.symbol).count((_, o) => o.role.toString != "DEFINITION")
         val chain = semanticIndex.ownerChain(i.symbol).map(semanticIndex.displayName).filter(_.nonEmpty).takeRight(2).mkString(".")
         val decl = corpus.find(_.path == path).flatMap(_.lines.lift(line - 1)).map(_.trim.take(110)).getOrElse("")
         s"$path:$line  $decl  [$chain] uses=$uses"
@@ -97,7 +103,7 @@ def bodyOf(name: String, maxLines: Int = 80): String =
     .toVector
   val chosen = candidates.sortBy(i => (if i.displayName == name then 0 else 1, i.symbol.length)).headOption
   chosen.flatMap { i =>
-    semanticIndex.occurrencesOf(i.symbol).find((_, o) => o.role.toString == "DEFINITION").flatMap { (uri, o) =>
+    occurrencesOfDistinct(i.symbol).find((_, o) => o.role.toString == "DEFINITION").flatMap { (uri, o) =>
       o.range.map { r =>
         val path = withRepo(uri)
         val all = Try(os.read.lines(os.Path(semanticProjectRoot) / os.RelPath(path))).getOrElse(Vector.empty)
@@ -121,6 +127,45 @@ def srcs(paths: Seq[String], maxLinesPerFile: Int = 160): String =
         d.lines.take(maxLinesPerFile).zipWithIndex.map((l, i) => s"${i + 1}: $l").mkString("\n")
     }.orElse(Some(s"## $p: (not found in the corpus)"))
   }.mkString("\n\n")
+
+// Callable members of a project class, trait or object as compact signatures: one per line, 20 per page, footer = the exact next call.
+// describe("Marks"); describe("Marks", filter = ":Option"); describe("Marks", page = 2); describe(someValue).
+// Library types too (TASTy/reflection from the REPL classpath): describe("os.Path"), describe("(String, Int)"), describe(Vector(1)); first library lookup ~1 s.
+def describe[T](target: T, filter: String = "", page: Int = 1, inherited: Boolean = true)(using ct: scala.reflect.ClassTag[T]): String =
+  target match
+    case name: String => TypeDescription.byName(semanticIndex, name, filter, page, inherited)
+    case value =>
+      val cls = if ct.runtimeClass == classOf[Object] then Option(value).fold(ct.runtimeClass)(_.getClass) else ct.runtimeClass
+      TypeDescription.byClass(semanticIndex, cls.getName, filter, page, inherited, Some(cls))
+// extension methods and given instances for a type, beyond what describe lists (implicit and imported scope are in describe already):
+// every scope, classpath-wide scan on first use. describeExt("String"); describeExt("Vector", filter = "^as"); describeGivens("Span").
+def describeExt[T](target: T, filter: String = "", page: Int = 1)(using ct: scala.reflect.ClassTag[T]): String =
+  Extensions.describeExt(semanticIndex, typeNameOf(target, ct), filter, page)
+def describeGivens[T](target: T, filter: String = "", page: Int = 1)(using ct: scala.reflect.ClassTag[T]): String =
+  Extensions.describeGivens(semanticIndex, typeNameOf(target, ct), filter, page)
+def typeNameOf[T](target: T, ct: scala.reflect.ClassTag[T]): String = target match
+  case name: String => name
+  case value => LibraryTypes.staticView(if ct.runtimeClass == classOf[Object] then Option(value).fold(ct.runtimeClass)(_.getClass) else ct.runtimeClass).getName
+Extensions.sourceRoot.set(semanticProjectRoot)
+// the same for exact SemanticDB symbols (space-separated), e.g. describeSym("graphx/ui/common/Marks.")
+def describeSym(symbol: String, filter: String = "", page: Int = 1, inherited: Boolean = true): String =
+  TypeDescription.bySymbols(semanticIndex, symbol, filter, page, inherited)
+
+// Answer-shaped code navigation over the SemanticDB index (queries.scala): one call per question, one short line per item
+// (path:line in Owner.method), no source text, "+N more: <exact next call>" when capped. A name is a short name, Owner.member, a qualified
+// name or a full SemanticDB symbol; several matches give one candidate line. Results are typed Vectors: .main / .test / .byModule / .map.
+lazy val nav = Nav(semanticIndex, withRepo, p => Try(os.read.lines(os.Path(semanticProjectRoot) / os.RelPath(p)).toVector).toOption, analyzer)
+def members(name: String, filter: String = "", inherited: Boolean = false, show: Int = 30): Qr[Sig] = nav.members(name, filter, inherited, show)
+def enumCases(name: String, show: Int = 40): Qr[Case] = nav.enumCases(name, show)
+def fields(name: String, show: Int = 40): Qr[Field] = nav.fields(name, show)
+def callersOf(name: String, depth: Int = 1, scope: String = "all", show: Int = 30): Qr[Caller] = nav.callersOf(name, depth, scope, show)
+def callPath(from: String, to: String, maxDepth: Int = 8, tests: Boolean = false, show: Int = 30): Qr[Step] = nav.callPath(from, to, maxDepth, tests, show)
+def refCounts(name: String, show: Int = 40): Qr[RefCount] = nav.refCounts(name, show)
+def testsReferencing(first: String, more: String*): Qr[TestHit] = nav.testsReferencing(first +: more)
+def testsReferencing(names: Seq[String], show: Int): Qr[TestHit] = nav.testsReferencing(names, show)
+def subtypes(name: String, transitive: Boolean = true, show: Int = 30): Qr[Sub] = nav.subtypes(name, transitive, show)
+def supertypes(name: String, show: Int = 30): Qr[Sub] = nav.supertypes(name, show)
+def whereIs(name: String, show: Int = 30): Qr[Def] = nav.whereIs(name, show)
 
 // matches with surrounding lines, grouped per file
 def ctx(regex: String, pathPrefix: String = "", before: Int = 2, after: Int = 3, limit: Int = 20, exts: Set[String] = Set.empty): Unit =
@@ -228,6 +273,23 @@ def build(cmd: String*): Unit =
   }(scala.concurrent.ExecutionContext.global))
 def buildResult(waitSec: Int = 50): String =
   buildJob.fold("no build started")(j => Try(scala.concurrent.Await.result(j, scala.concurrent.duration.Duration(waitSec, "s"))).getOrElse("still running"))
+
+// saved knowledge, kept in .repl-session/ of the root. A helper is a top-level definition (def, val, object, class, named given)
+// from an evaluation that compiled; saveHelper copies that source, and the bridge loads it at every REPL start (a broken one is skipped and listed).
+def saveHelper(name: String, purpose: String): String =
+  val root = java.nio.file.Path.of(semanticProjectRoot)
+  Knowledge.save(Knowledge.stateDirectory(root), Knowledge.definitionsFile(root), name, purpose)
+def helpers(): String =
+  val root = java.nio.file.Path.of(semanticProjectRoot)
+  Knowledge.list(Knowledge.stateDirectory(root), Knowledge.reportFile(root))
+def dropHelper(name: String): String = Knowledge.drop(Knowledge.stateDirectory(java.nio.file.Path.of(semanticProjectRoot)), name)
+// a located fact: note("tokens refresh in X.refresh", "src/X.scala:42"); the cited files' sha-256 are stored, a changed file marks the note STALE
+def note(text: String, refs: String*): String =
+  val root = java.nio.file.Path.of(semanticProjectRoot)
+  Notes.add(root, Knowledge.stateDirectory(root).resolve("notes.jsonl"), text, refs)
+def notes(filter: String = "", prune: Boolean = false): String =
+  val root = java.nio.file.Path.of(semanticProjectRoot)
+  Notes.list(root, Knowledge.stateDirectory(root).resolve("notes.jsonl"), filter, prune)
 
 println(s"SemanticDB project root=$semanticProjectRoot")
 println("SCALA_REPL_READY")

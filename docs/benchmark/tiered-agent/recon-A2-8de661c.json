@@ -1,0 +1,207 @@
+{
+  "target": "graph-explorer",
+  "commit": "8de661c",
+  "set": "A2",
+  "builtWith": "mill __.compile + __.test.compile + __.semanticDbData + scalaSemanticWriteClasspath",
+  "derivedWith": "scala-repl REPL (semanticIndex occurrences, de-duplicated) on a prepared export of 8de661c, 2026-12-04; method validated by reproducing recon-8de661c.json Q7, Q7 altGold and Q8 exactly. Same modules as A (ui/common, ui/arhitecture, viewer/details/ws).",
+  "scoring": "Q1-Q4, Q6: exact match of the listed facts (symbols, file:line, types); Q5: recall of the gold hops (pass iff 1.0, extras recorded as unsupported); Q7: exact counts equal to gold or altGold; Q8: precision and recall >= 0.9 on the file set. A claim not in gold counts as unsupported.",
+  "questions": [
+    {
+      "id": "Q1",
+      "depth": "d1",
+      "q": "List every method of the object graphx.ui.common.UiEvents with its full signature.",
+      "gold": [
+        "def kindOf(e: UiEvent): EventKind",
+        "def selectorOf(t: Trigger[UiEvent]): Selector",
+        "def narrow[E <: UiEvent](k: Kind[E], t: Trigger[UiEvent]): Option[Trigger[E]]"
+      ],
+      "queries": [
+        "describe(\"UiEvents\"); source UiEvents.scala:6,26,32"
+      ]
+    },
+    {
+      "id": "Q2",
+      "depth": "d1",
+      "q": "List all cases of the enum graphx.ui.arhitecture.UiEvent.",
+      "gold": [
+        "Typed",
+        "Picked",
+        "Clicked",
+        "Selected",
+        "Key",
+        "WordClicked",
+        "WordInlined",
+        "RangeMarked",
+        "RangeUnmarked",
+        "Edited",
+        "Undo",
+        "Redo",
+        "Dragged",
+        "Hovered",
+        "Panned",
+        "Zoomed",
+        "Removed",
+        "Changed"
+      ],
+      "queries": [
+        "source Events.scala:11-34 (6 singleton cases: Clicked Selected Undo Redo Hovered Removed)"
+      ]
+    },
+    {
+      "id": "Q3",
+      "depth": "d2",
+      "q": "Which Selector type does UiEvents.selectorOf return: fully qualified symbol, defining file:line, and its fields with types?",
+      "gold": {
+        "symbol": "graphx/ui/arhitecture/Selector#",
+        "at": "ui/arhitecture/src/graphx/ui/arhitecture/Events.scala:92",
+        "fields": [
+          "property: PropertyId",
+          "event: EventKind"
+        ]
+      },
+      "queries": [
+        "occurrences DEFINITION graphx/ui/arhitecture/Selector#"
+      ]
+    },
+    {
+      "id": "Q4",
+      "depth": "d2",
+      "q": "Where are UiEvents.kindOf / UiEvents.narrow called from non-test code? Give file:line and the enclosing method.",
+      "gold": [
+        {
+          "call": "UiEvents.kindOf",
+          "at": "ui/common/src/graphx/ui/common/UiEvents.scala:27",
+          "in": "graphx/ui/common/UiEvents.selectorOf()."
+        },
+        {
+          "call": "UiEvents.narrow",
+          "at": "ui/common/src/graphx/ui/common/Validator.scala:47",
+          "in": "graphx/ui/common/Validator.bind()."
+        }
+      ],
+      "queries": [
+        "REFERENCE occurrences of UiEvents.kindOf()./narrow(), non-test"
+      ]
+    },
+    {
+      "id": "Q5",
+      "depth": "d5+",
+      "q": "Give the call chain from WsHost.make (viewer/details/ws/.../WsHost.scala) to the Marks.remove call in CanvasOps, as the 1-based call-site line of each hop, in order.",
+      "gold": [
+        {
+          "step": "WsHost.make emits UiEvent.RangeUnmarked",
+          "at": "viewer/details/ws/src/graphx/viewer/details/ws/WsHost.scala:98",
+          "in": "graphx/viewer/details/ws/WsHost.make()."
+        },
+        {
+          "step": "DefaultProfile.global binds it to Primitive.UnmarkRange",
+          "at": "ui/details/profile/src/graphx/ui/details/profile/DefaultProfile.scala:69",
+          "in": "graphx/ui/details/profile/DefaultProfile.global.",
+          "optional": true
+        },
+        {
+          "step": "Interpreter.primitive turns UnmarkRange into Command.Unmark",
+          "at": "ui/common/src/graphx/ui/common/Interpreter.scala:96",
+          "in": "graphx/ui/common/Interpreter.primitive()."
+        },
+        {
+          "step": "CanvasOps.transition handles Command.Unmark",
+          "at": "ui/common/src/graphx/ui/common/CanvasOps.scala:90",
+          "in": "graphx/ui/common/CanvasOps.transition().",
+          "optional": true
+        },
+        {
+          "step": "DefaultUi.transition calls CanvasOps.transition (alternative route into the same handler)",
+          "at": "ui/common/src/graphx/ui/common/CanvasOps.scala:238",
+          "in": "graphx/ui/common/DefaultUi.transition().",
+          "optional": true
+        },
+        {
+          "step": "calls Marks.remove",
+          "at": "ui/common/src/graphx/ui/common/CanvasOps.scala:91",
+          "in": "graphx/ui/common/CanvasOps.transition()."
+        }
+      ],
+      "queries": [
+        "find_usages of UiEvent.RangeUnmarked / Primitive.UnmarkRange / Command.Unmark"
+      ],
+      "note": "sibling of A Q5 (Marks.add); hops 238 optional as in A. Same-family confound: a worker that kept A Q5 knowledge can answer from it."
+    },
+    {
+      "id": "Q6",
+      "depth": "d3",
+      "q": "Which non-test methods call Validator.problems, up to two levels of callers?",
+      "gold": {
+        "nonTestCallers": [],
+        "note": "only ValidatorSuite-style tests call it (8 test refs). Any named non-test caller is an unsupported claim."
+      },
+      "queries": [
+        "REFERENCE occurrences of Validator.problems(): none outside tests; text cross-check agrees"
+      ]
+    },
+    {
+      "id": "Q7",
+      "depth": "bulk",
+      "q": "Count references to the class type Scene (symbol Scene#), not companion-object calls such as Scene(a, b), per module, split into main and test sources.",
+      "gold": {
+        "system/arhitecture [main]": 5,
+        "system/common [main]": 2,
+        "system/details/loop [main]": 6,
+        "ui/arhitecture [main]": 1,
+        "ui/common [main]": 6,
+        "ui/common [test]": 1,
+        "viewer/details/ws [main]": 11,
+        "viewer/details/ws [test]": 3
+      },
+      "queries": [
+        "REFERENCE occurrences of graphx/ui/arhitecture/Scene#, grouped by module"
+      ],
+      "altGold": {
+        "system/arhitecture [main]": 5,
+        "system/arhitecture [test]": 1,
+        "system/common [main]": 2,
+        "system/details/loop [main]": 6,
+        "system/details/loop [test]": 2,
+        "ui/arhitecture [main]": 1,
+        "ui/common [main]": 8,
+        "ui/common [test]": 1,
+        "viewer/details/ws [main]": 12,
+        "viewer/details/ws [test]": 4
+      }
+    },
+    {
+      "id": "Q8",
+      "depth": "bulk d5+",
+      "q": "Which test source files reference ProfileOps, DefaultUi, LayoutOps or WsHost?",
+      "gold": [
+        "ui/common/test/src/graphx/ui/common/CodeCanvasSuite.scala",
+        "ui/common/test/src/graphx/ui/common/DefaultUiLawsSuite.scala",
+        "ui/common/test/src/graphx/ui/common/DefaultUiSuite.scala",
+        "ui/common/test/src/graphx/ui/common/FocusPolicySuite.scala",
+        "ui/common/test/src/graphx/ui/common/InlineCanvasSuite.scala",
+        "ui/common/test/src/graphx/ui/common/LayoutCodeSuite.scala",
+        "ui/common/test/src/graphx/ui/common/LayoutSuite.scala",
+        "ui/common/test/src/graphx/ui/common/LayoutWrapSuite.scala",
+        "ui/common/test/src/graphx/ui/common/MarkCanvasSuite.scala",
+        "ui/common/test/src/graphx/ui/common/SceneDiffSuite.scala",
+        "ui/common/test/src/graphx/ui/common/SceneGroupSuite.scala",
+        "ui/common/test/src/graphx/ui/common/ValidatorSuite.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/DiveSuite.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/NestedDiveSuite.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/ScenariosSuite.scala",
+        "viewer/details/ws/test/src/graphx/viewer/details/ws/InlineComposeSuite.scala",
+        "viewer/details/ws/test/src/graphx/viewer/details/ws/SceneDrawSuite.scala",
+        "viewer/details/ws/test/src/graphx/viewer/details/ws/WsHostCodeSuite.scala",
+        "viewer/details/ws/test/src/graphx/viewer/details/ws/WsHostMarkSuite.scala",
+        "viewer/details/ws/test/src/graphx/viewer/details/ws/WsHostSuite.scala"
+      ],
+      "queries": [
+        "REFERENCE occurrences of ProfileOps., DefaultUi., LayoutOps., WsHost., test paths only; text grep -l cross-check identical"
+      ]
+    }
+  ],
+  "positions": "1-based lines.",
+  "revisions": [
+    "2026-12-04: created for docs/plans/persistent-worker.md phase 4. Same question families and scorers as set A; Q5 hops marked optional are accepted, never counted as unsupported."
+  ]
+}

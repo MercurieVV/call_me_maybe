@@ -31,7 +31,13 @@ Add this to the harness's global instructions for use across projects, or to
 project instructions for a narrower scope. Adapt the worker name if needed.
 
 ```text
-Use scala-repl-investigator as the default worker for routine, read-only data
+Typed queries first: if the question maps onto the typed queries (query-index.txt: members, enumCases, fields, callersOf,
+callPath, refCounts, testsReferencing, subtypes, supertypes, whereIs), run them yourself with scala_repl_add in 1-3
+evaluations; no worker. Round 4 (Haiku, 8 questions): parent-direct -53% cost vs worker, 8/8; worker with preloaded index -15%.
+Delegate to the investigator for open-ended searches, many-step exploration, or output that would be large. The worker
+gets the index preloaded and skips status/help.
+
+Use scala-repl-investigator as the worker for routine, read-only data
 gathering and preparation. Delegate work whose result can be specified as
 facts, records, excerpts, or computed values, and whose execution mainly
 involves fetching, searching, filtering, joining, counting, or chaining
@@ -42,18 +48,27 @@ Give the worker the question, project root or data source, relevant constraints,
 and the fields or evidence needed back. Specify the desired result rather than
 writing the script or enumerating every intermediate step yourself. Let the
 worker compose and run the Scala chain, keep intermediate data in its own
-context, and return only the requested data with source locations, the executed
-code, and any errors or missing inputs. Request targeted excerpts instead of
+context, and return only the requested data with source locations, the code as
+eval references (`code: eval #3-5`), and any errors or missing inputs. Request targeted excerpts instead of
 dumping entire files or datasets. Do not ask the worker for recommendations
 or conclusions.
 
-Delegate before fetching the same data yourself or loading the full Scala REPL
+Keep the worker and its REPL for the whole session and reset them only on purpose (see "Resets and handoff" in docs/user-stories/delegated-data-gathering.md).
+
+Outside typed-query questions, delegate before fetching the same data yourself or loading the full Scala REPL
 skill into the parent context. Maintain one investigator thread per parent session and project root. Retain its agent identifier and send related follow-up requests to that thread, including after it returns a result; let it remain idle between requests without keepalive prompts. If the thread is unavailable, create a replacement and reconnect it to the existing project REPL when possible. Preserve shared REPL state and serialize access; the parent owns runtime starts, resets, refreshes, and restarts. Perform a trivial single lookup directly when
 delegation would cost more than it saves. Keep file changes, builds, indexing,
 shared REPL lifecycle management, and operations beyond the worker's permitted
 access with the parent. When a request mixes retrieval and judgment, delegate
 the retrieval and retain the judgment.
 ```
+
+## Typed queries and the worker
+
+The worker adapters inline [`query-index.txt`](../../.agents/skills/scala-repl/query-index.txt) (14 lines; copy it again when the file changes);
+harnesses that spawn from a prompt (`investigator.md`) put it in the spawn prompt. Hand-back is compact: answers with path:line, diagnostics,
+and `code: eval #n` instead of pasted Scala, because the bridge saves each evaluation under `.repl-session/<session>.evals/<n>.scala`.
+Rows can be returned as JSON with `.json`. Measurements: [typed footprint](../benchmark/typed-footprint-results.md).
 
 ## Worker requests and results
 
@@ -63,8 +78,8 @@ Provide the desired evidence, not a prewritten chain. For example:
 Root: <target project root>
 Fetch: Markdown documents under docs that link to a missing local file.
 Return: document path, one-based line number, literal link target, and resolved
-local path. Ignore external URLs and fragment-only links. Include the exact
-Scala code and any unreadable files. Do not edit files or suggest repairs.
+local path. Ignore external URLs and fragment-only links. Cite the code as
+eval references and list any unreadable files. Do not edit files or suggest repairs.
 ```
 
 The worker may decide how to compose the lookup, but leaves the meaning of the
@@ -129,6 +144,29 @@ root-scoped REPL. Conversation continuity, runtime continuity, and prompt-cache
 reuse should each be checked separately. Retaining a thread can preserve a
 reusable context prefix, but does not make historical input free or guarantee
 lower billing. See the [prompt caching documentation](https://developers.openai.com/api/docs/guides/prompt-caching).
+
+## Resets and handoff
+
+Default: one worker and one REPL per parent session and project root, kept until a trigger below fires. The parent decides
+every reset; the worker never resets itself or the REPL.
+
+| Trigger | Reset | Parent action |
+| --- | --- | --- |
+| The `subagent_tokens` value in the worker's hand-back usage footer nears 100K (Haiku bills 5x above that prompt size) | worker only | handoff, then a new worker |
+| Topic change: another module or question family | worker only, REPL kept | handoff, then a new worker |
+| Code edited | none | `scala_repl_add index <repo> --force`, restart the REPL to reload the index, then ask the worker for `notes(prune = true)` |
+| REPL broken or bindings stale or lost | REPL only (`stop`, `start`) | saved helpers reload at start; the worker verifies bindings and recreates what it needs |
+
+Handoff before a worker reset. Send the worker:
+
+```text
+Handoff: save what is worth keeping (saveHelper for chains that worked and may repeat, note for located facts), then
+reply with a 5-10 line digest only: helpers saved (name, purpose), notes added, open questions.
+```
+
+The new worker's first prompt carries that digest and the instruction to run `helpers()` and `notes()` before anything
+else. Helpers and notes live in `<root>/.repl-session/` (private, not committed) and survive a worker reset, a REPL
+restart and a new parent session. Saved helpers are code that runs at REPL start; only `saveHelper` writes them.
 
 ## Choose a model locally
 
@@ -217,7 +255,7 @@ See the official [Codex hook documentation](https://learn.chatgpt.com/docs/hooks
   contents being injected at startup.
 - A bounded data request invokes the intended worker and locally selected
   model; the parent does not fetch the same data first.
-- The worker returns exact code, requested data, locations, and diagnostics,
+- The worker returns requested data, locations, code as eval references (`.repl-session/<session>.evals/<n>.scala`), and diagnostics,
   leaving interpretation to the parent. It performs no source/data edits.
 - A missing index, inaccessible source, or execution failure produces an
   explicit report without an unauthorized repair.

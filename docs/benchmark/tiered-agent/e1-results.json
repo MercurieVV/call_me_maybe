@@ -1,0 +1,522 @@
+{
+  "target": "/private/tmp/claude-501/s/252105384551/scratchpad/ge-8de661c",
+  "reps": 3,
+  "setupHelpersChars": 651,
+  "setupOutput": "setup 2194 ms (index load + helpers): ",
+  "rows": [
+    {
+      "q": "Q1",
+      "depth": "d1",
+      "surface": "bash-text",
+      "roundTrips": 2,
+      "authoredChars": 131,
+      "returnedChars": 796,
+      "coverage": 1,
+      "medianMs": 144,
+      "cost": {
+        "ctx50k_rem0": 0.013942857142857144,
+        "ctx50k_rem20": 0.014397714285714286,
+        "ctx150k_rem100": 0.03621714285714286
+      }
+    },
+    {
+      "q": "Q1",
+      "depth": "d1",
+      "surface": "code-mode",
+      "roundTrips": 1,
+      "authoredChars": 177,
+      "returnedChars": 98,
+      "coverage": 1,
+      "medianMs": 252,
+      "cost": {
+        "ctx50k_rem0": 0.007075714285714286,
+        "ctx50k_rem20": 0.007131714285714286,
+        "ctx150k_rem100": 0.017355714285714287
+      }
+    },
+    {
+      "q": "Q1",
+      "depth": "d1",
+      "surface": "mcp-serial",
+      "roundTrips": 2,
+      "authoredChars": 122,
+      "returnedChars": 1064,
+      "coverage": 1,
+      "medianMs": 252,
+      "cost": {
+        "ctx50k_rem0": 0.01410857142857143,
+        "ctx50k_rem20": 0.01471657142857143,
+        "ctx150k_rem100": 0.03714857142857143
+      }
+    },
+    {
+      "q": "Q1",
+      "depth": "d1",
+      "surface": "repl-chain",
+      "roundTrips": 1,
+      "authoredChars": 163,
+      "returnedChars": 98,
+      "coverage": 1,
+      "medianMs": 1493,
+      "cost": {
+        "ctx50k_rem0": 0.007035714285714286,
+        "ctx50k_rem20": 0.007091714285714286,
+        "ctx150k_rem100": 0.017315714285714285
+      }
+    },
+    {
+      "q": "Q2",
+      "depth": "d1",
+      "surface": "bash-text",
+      "roundTrips": 2,
+      "authoredChars": 144,
+      "returnedChars": 2452,
+      "coverage": 1,
+      "medianMs": 145,
+      "cost": {
+        "ctx50k_rem0": 0.015162857142857145,
+        "ctx50k_rem20": 0.016564000000000002,
+        "ctx150k_rem100": 0.04216857142857143
+      }
+    },
+    {
+      "q": "Q2",
+      "depth": "d1",
+      "surface": "code-mode",
+      "roundTrips": 1,
+      "authoredChars": 154,
+      "returnedChars": 183,
+      "coverage": 1,
+      "medianMs": 276,
+      "cost": {
+        "ctx50k_rem0": 0.007070714285714287,
+        "ctx50k_rem20": 0.007175285714285715,
+        "ctx150k_rem100": 0.017593571428571427
+      }
+    },
+    {
+      "q": "Q2",
+      "depth": "d1",
+      "surface": "mcp-serial",
+      "roundTrips": 2,
+      "authoredChars": 101,
+      "returnedChars": 552,
+      "coverage": 0.9545454545454546,
+      "medianMs": 276,
+      "cost": {
+        "ctx50k_rem0": 0.013682857142857144,
+        "ctx50k_rem20": 0.013998285714285715,
+        "ctx150k_rem100": 0.03526
+      }
+    },
+    {
+      "q": "Q2",
+      "depth": "d1",
+      "surface": "repl-chain",
+      "roundTrips": 1,
+      "authoredChars": 209,
+      "returnedChars": 183,
+      "coverage": 1,
+      "medianMs": 1464,
+      "cost": {
+        "ctx50k_rem0": 0.0072278571428571435,
+        "ctx50k_rem20": 0.007332428571428571,
+        "ctx150k_rem100": 0.017750714285714286
+      }
+    },
+    {
+      "q": "Q3",
+      "depth": "d2",
+      "surface": "bash-text",
+      "roundTrips": 2,
+      "authoredChars": 143,
+      "returnedChars": 579,
+      "coverage": 1,
+      "medianMs": 144,
+      "cost": {
+        "ctx50k_rem0": 0.013822142857142857,
+        "ctx50k_rem20": 0.014153,
+        "ctx150k_rem100": 0.035476428571428575
+      }
+    },
+    {
+      "q": "Q3",
+      "depth": "d2",
+      "surface": "code-mode",
+      "roundTrips": 1,
+      "authoredChars": 296,
+      "returnedChars": 153,
+      "coverage": 1,
+      "medianMs": 466,
+      "cost": {
+        "ctx50k_rem0": 0.007455000000000001,
+        "ctx50k_rem20": 0.0075424285714285715,
+        "ctx150k_rem100": 0.01789214285714286
+      }
+    },
+    {
+      "q": "Q3",
+      "depth": "d2",
+      "surface": "mcp-serial",
+      "roundTrips": 4,
+      "authoredChars": 280,
+      "returnedChars": 800,
+      "coverage": 1,
+      "medianMs": 466,
+      "cost": {
+        "ctx50k_rem0": 0.02737142857142857,
+        "ctx50k_rem20": 0.027828571428571428,
+        "ctx150k_rem100": 0.06965714285714286
+      }
+    },
+    {
+      "q": "Q3",
+      "depth": "d2",
+      "surface": "repl-chain",
+      "roundTrips": 1,
+      "authoredChars": 222,
+      "returnedChars": 153,
+      "coverage": 1,
+      "medianMs": 1416,
+      "cost": {
+        "ctx50k_rem0": 0.007243571428571429,
+        "ctx50k_rem20": 0.007331,
+        "ctx150k_rem100": 0.01768071428571429
+      }
+    },
+    {
+      "q": "Q4",
+      "depth": "d2",
+      "surface": "bash-text",
+      "roundTrips": 2,
+      "authoredChars": 170,
+      "returnedChars": 3300,
+      "coverage": 1,
+      "medianMs": 130,
+      "cost": {
+        "ctx50k_rem0": 0.015842857142857145,
+        "ctx50k_rem20": 0.01772857142857143,
+        "ctx150k_rem100": 0.045271428571428574
+      }
+    },
+    {
+      "q": "Q4",
+      "depth": "d2",
+      "surface": "code-mode",
+      "roundTrips": 1,
+      "authoredChars": 300,
+      "returnedChars": 170,
+      "coverage": 1,
+      "medianMs": 380,
+      "cost": {
+        "ctx50k_rem0": 0.007478571428571429,
+        "ctx50k_rem20": 0.0075757142857142854,
+        "ctx150k_rem100": 0.017964285714285717
+      }
+    },
+    {
+      "q": "Q4",
+      "depth": "d2",
+      "surface": "mcp-serial",
+      "roundTrips": 3,
+      "authoredChars": 268,
+      "returnedChars": 7414,
+      "coverage": 1,
+      "medianMs": 380,
+      "cost": {
+        "ctx50k_rem0": 0.025561428571428575,
+        "ctx50k_rem20": 0.029798000000000005,
+        "ctx150k_rem100": 0.07674428571428571
+      }
+    },
+    {
+      "q": "Q4",
+      "depth": "d2",
+      "surface": "repl-chain",
+      "roundTrips": 1,
+      "authoredChars": 114,
+      "returnedChars": 170,
+      "coverage": 1,
+      "medianMs": 1480,
+      "cost": {
+        "ctx50k_rem0": 0.006947142857142858,
+        "ctx50k_rem20": 0.007044285714285715,
+        "ctx150k_rem100": 0.017432857142857146
+      }
+    },
+    {
+      "q": "Q5",
+      "depth": "d5+",
+      "surface": "bash-text",
+      "roundTrips": 7,
+      "authoredChars": 585,
+      "returnedChars": 9689,
+      "coverage": 0.7777777777777778,
+      "medianMs": 368,
+      "cost": {
+        "ctx50k_rem0": 0.054092142857142866,
+        "ctx50k_rem20": 0.05962871428571429,
+        "ctx150k_rem100": 0.151775
+      }
+    },
+    {
+      "q": "Q5",
+      "depth": "d5+",
+      "surface": "code-mode",
+      "roundTrips": 1,
+      "authoredChars": 547,
+      "returnedChars": 1154,
+      "coverage": 1,
+      "medianMs": 1140,
+      "cost": {
+        "ctx50k_rem0": 0.008887142857142859,
+        "ctx50k_rem20": 0.00954657142857143,
+        "ctx150k_rem100": 0.022184285714285715
+      }
+    },
+    {
+      "q": "Q5",
+      "depth": "d5+",
+      "surface": "mcp-serial",
+      "roundTrips": 10,
+      "authoredChars": 862,
+      "returnedChars": 19158,
+      "coverage": 1,
+      "medianMs": 1140,
+      "cost": {
+        "ctx50k_rem0": 0.08114714285714286,
+        "ctx50k_rem20": 0.09209457142857143,
+        "ctx150k_rem100": 0.2358842857142857
+      }
+    },
+    {
+      "q": "Q5",
+      "depth": "d5+",
+      "surface": "repl-chain",
+      "roundTrips": 2,
+      "authoredChars": 379,
+      "returnedChars": 1154,
+      "coverage": 1,
+      "medianMs": 2900,
+      "cost": {
+        "ctx50k_rem0": 0.014907142857142858,
+        "ctx50k_rem20": 0.01556657142857143,
+        "ctx150k_rem100": 0.03820428571428572
+      }
+    },
+    {
+      "q": "Q6",
+      "depth": "d3",
+      "surface": "bash-text",
+      "roundTrips": 1,
+      "authoredChars": 109,
+      "returnedChars": 1266,
+      "coverage": 1,
+      "medianMs": 138,
+      "cost": {
+        "ctx50k_rem0": 0.007715714285714287,
+        "ctx50k_rem20": 0.008439142857142859,
+        "ctx150k_rem100": 0.021332857142857143
+      }
+    },
+    {
+      "q": "Q6",
+      "depth": "d3",
+      "surface": "code-mode",
+      "roundTrips": 1,
+      "authoredChars": 313,
+      "returnedChars": 134,
+      "coverage": 1,
+      "medianMs": 371,
+      "cost": {
+        "ctx50k_rem0": 0.007490000000000001,
+        "ctx50k_rem20": 0.0075665714285714294,
+        "ctx150k_rem100": 0.017872857142857145
+      }
+    },
+    {
+      "q": "Q6",
+      "depth": "d3",
+      "surface": "mcp-serial",
+      "roundTrips": 3,
+      "authoredChars": 239,
+      "returnedChars": 1035,
+      "coverage": 1,
+      "medianMs": 371,
+      "cost": {
+        "ctx50k_rem0": 0.020922142857142858,
+        "ctx50k_rem20": 0.02151357142857143,
+        "ctx150k_rem100": 0.05387928571428572
+      }
+    },
+    {
+      "q": "Q6",
+      "depth": "d3",
+      "surface": "repl-chain",
+      "roundTrips": 1,
+      "authoredChars": 218,
+      "returnedChars": 134,
+      "coverage": 1,
+      "medianMs": 1470,
+      "cost": {
+        "ctx50k_rem0": 0.007218571428571429,
+        "ctx50k_rem20": 0.007295142857142858,
+        "ctx150k_rem100": 0.017601428571428573
+      }
+    },
+    {
+      "q": "Q7",
+      "depth": "bulk",
+      "surface": "bash-text",
+      "roundTrips": 1,
+      "authoredChars": 79,
+      "returnedChars": 11859,
+      "coverage": 0,
+      "medianMs": 129,
+      "cost": {
+        "ctx50k_rem0": 0.015196428571428573,
+        "ctx50k_rem20": 0.021973,
+        "ctx150k_rem100": 0.05907928571428571
+      }
+    },
+    {
+      "q": "Q7",
+      "depth": "bulk",
+      "surface": "code-mode",
+      "roundTrips": 1,
+      "authoredChars": 290,
+      "returnedChars": 192,
+      "coverage": 1,
+      "medianMs": 260,
+      "cost": {
+        "ctx50k_rem0": 0.0074657142857142865,
+        "ctx50k_rem20": 0.0075754285714285715,
+        "ctx150k_rem100": 0.018014285714285715
+      }
+    },
+    {
+      "q": "Q7",
+      "depth": "bulk",
+      "surface": "mcp-serial",
+      "roundTrips": 2,
+      "authoredChars": 137,
+      "returnedChars": 11474,
+      "coverage": 1,
+      "medianMs": 260,
+      "cost": {
+        "ctx50k_rem0": 0.02158714285714286,
+        "ctx50k_rem20": 0.028143714285714286,
+        "ctx150k_rem100": 0.07436999999999999
+      }
+    },
+    {
+      "q": "Q7",
+      "depth": "bulk",
+      "surface": "repl-chain",
+      "roundTrips": 1,
+      "authoredChars": 202,
+      "returnedChars": 192,
+      "coverage": 1,
+      "medianMs": 1425,
+      "cost": {
+        "ctx50k_rem0": 0.007214285714285716,
+        "ctx50k_rem20": 0.007324000000000001,
+        "ctx150k_rem100": 0.017762857142857143
+      }
+    },
+    {
+      "q": "Q8",
+      "depth": "bulk d5+",
+      "surface": "bash-text",
+      "roundTrips": 1,
+      "authoredChars": 125,
+      "returnedChars": 2322,
+      "coverage": 1,
+      "medianMs": 143,
+      "cost": {
+        "ctx50k_rem0": 0.008515714285714286,
+        "ctx50k_rem20": 0.00984257142857143,
+        "ctx150k_rem100": 0.02515
+      }
+    },
+    {
+      "q": "Q8",
+      "depth": "bulk d5+",
+      "surface": "code-mode",
+      "roundTrips": 1,
+      "authoredChars": 343,
+      "returnedChars": 2249,
+      "coverage": 1,
+      "medianMs": 583,
+      "cost": {
+        "ctx50k_rem0": 0.009086428571428572,
+        "ctx50k_rem20": 0.01037157142857143,
+        "ctx150k_rem100": 0.025512142857142858
+      }
+    },
+    {
+      "q": "Q8",
+      "depth": "bulk d5+",
+      "surface": "mcp-serial",
+      "roundTrips": 5,
+      "authoredChars": 400,
+      "returnedChars": 15793,
+      "coverage": 1,
+      "medianMs": 583,
+      "cost": {
+        "ctx50k_rem0": 0.04492357142857143,
+        "ctx50k_rem20": 0.05394814285714286,
+        "ctx150k_rem100": 0.14004642857142857
+      }
+    },
+    {
+      "q": "Q8",
+      "depth": "bulk d5+",
+      "surface": "repl-chain",
+      "roundTrips": 1,
+      "authoredChars": 203,
+      "returnedChars": 2249,
+      "coverage": 1,
+      "medianMs": 1441,
+      "cost": {
+        "ctx50k_rem0": 0.008686428571428572,
+        "ctx50k_rem20": 0.009971571428571429,
+        "ctx150k_rem100": 0.025112142857142857
+      }
+    }
+  ],
+  "replAnswers": [
+    {
+      "q": "Q1",
+      "answer": "def remove(spans: Set[Span], at: Int): Set[Span] =\ndef add(spans: Set[Span], s: Span): Set[Span] ="
+    },
+    {
+      "q": "Q2",
+      "answer": "Ask\nDiscard\nDismiss\nEdit\nFocus\nHighlight\nMark\nNotice\nOpen\nPlace\nRedo\nRefreshRelationHandles\nRemove\nSetCamera\nSetFocus\nSetLinks\nSetOutline\nSetSearch\nToggleCode\nToggleInline\nUndo\nUnmark"
+    },
+    {
+      "q": "Q3",
+      "answer": "graphx/domain/code/arhitecture/Span# domain/code/arhitecture/src/graphx/domain/code/arhitecture/Code.scala:6 final case class Span(from: Int, until: Int)"
+    },
+    {
+      "q": "Q4",
+      "answer": "Marks.add ui/common/src/graphx/ui/common/CanvasOps.scala:88 in CanvasOps.transition\nMarks.remove ui/common/src/graphx/ui/common/CanvasOps.scala:91 in CanvasOps.transition"
+    },
+    {
+      "q": "Q5",
+      "answer": "RangeMarked: graphx/ui/arhitecture/UiEvent.RangeMarked#, graphx/ui/arhitecture/EventKind.RangeMarked., graphx/ui/arhitecture/Kind.RangeMarked., graphx/ui/arhitecture/UiEvent.RangeMarked.\nMarkRange: graphx/ui/arhitecture/Primitive.MarkRange.\nMark: graphx/ui/arhitecture/Command.Mark., graphx/ui/arhitecture/Command.Mark#, graphx/viewer/arhitecture/ViewerEvent.Mark#, graphx/viewer/arhitecture/ViewerEvent.Mark.\nRangeMarked: ui/common/src/graphx/ui/common/UiEvents.scala:14 in UiEvents.kindOf; viewer/details/ws/src/graphx/viewer/details/ws/WsHost.scala:90 in WsHost.make\nMarkRange: ui/common/src/graphx/ui/common/Interpreter.scala:95 in Interpreter.primitive; system/common/src/graphx/system/common/ManifestOps.scala:88 in ManifestOps.info; system/common/src/graphx/system/common/ManifestOps.scala:124 in ManifestOps.all; ui/details/profile/src/graphx/ui/details/profile/DefaultProfile.scala:68 in DefaultProfile.global\nMark: ui/common/src/graphx/ui/common/CanvasOps.scala:87 in CanvasOps.transition; ui/common/src/graphx/ui/common/Interpreter.scala:95 in Interpreter.primitive\nadd: ui/common/src/graphx/ui/common/CanvasOps.scala:88 in CanvasOps.transition"
+    },
+    {
+      "q": "Q6",
+      "answer": "between main=Vector() tests=Vector(SceneDiffSuite.scala, SceneGroupSuite.scala)\napply main=Vector() tests=Vector(SceneDiffSuite.scala)"
+    },
+    {
+      "q": "Q7",
+      "answer": "(domain/code/arhitecture [main],2)\n(domain/code/common [main],2)\n(ui/arhitecture [main],7)\n(ui/common [main],11)\n(ui/common [test],3)\n(viewer/details/ws [main],10)\n(viewer/details/ws [test],5)"
+    },
+    {
+      "q": "Q8",
+      "answer": "embed/test/src/graphx/embed/AdapterEnvSuite.scala\nembed/test/src/graphx/embed/EndToEndSuite.scala\nembed/test/src/graphx/embed/GraphLoopSuite.scala\nembed/test/src/graphx/embed/HistoryEndToEndSuite.scala\nhost/test/src/graphx/host/ServerSuite.scala\nui/common/test/src/graphx/ui/common/CanvasGens.scala\nui/common/test/src/graphx/ui/common/CodeCanvasSuite.scala\nui/common/test/src/graphx/ui/common/GroupCanvasSuite.scala\nui/common/test/src/graphx/ui/common/InlineCanvasSuite.scala\nui/common/test/src/graphx/ui/common/InstancesSuite.scala\nui/common/test/src/graphx/ui/common/InterpreterLawsSuite.scala\nui/common/test/src/graphx/ui/common/LayoutCodeSuite.scala\nui/common/test/src/graphx/ui/common/LayoutSuite.scala\nui/common/test/src/graphx/ui/common/LayoutWrapSuite.scala\nui/common/test/src/graphx/ui/common/MarkCanvasSuite.scala\nui/common/test/src/graphx/ui/common/MarksSuite.scala\nui/common/test/src/graphx/ui/common/SceneDiffSuite.scala\nui/common/test/src/graphx/ui/common/SceneGroupSuite.scala\nui/details/graph/test/src/graphx/ui/details/graph/DiveSuite.scala\nui/details/graph/test/src/graphx/ui/details/graph/EnvContractSuites.scala\nui/details/graph/test/src/graphx/ui/details/graph/LinksSuite.scala\nui/details/graph/test/src/graphx/ui/details/graph/LiveChangeSuite.scala\nui/details/graph/test/src/graphx/ui/details/graph/NestedDiveSuite.scala\nui/details/graph/test/src/graphx/ui/details/graph/ScenariosSuite.scala\nui/details/graph/test/src/graphx/ui/details/graph/SourceEnvSuite.scala\nui/details/graph/test/src/graphx/ui/details/graph/SourceLoopSuite.scala\nui/details/graph/test/src/graphx/ui/details/graph/TreeFixture.scala\nviewer/common/test/src/graphx/viewer/common/CodecsSuite.scala\nviewer/common/test/src/graphx/viewer/common/DrawDiffSuite.scala\nviewer/common/test/src/graphx/viewer/common/ViewSuite.scala\nviewer/details/ws/test/src/graphx/viewer/details/ws/InlineComposeSuite.scala\nviewer/details/ws/test/src/graphx/viewer/details/ws/SceneDrawSuite.scala\nviewer/details/ws/test/src/graphx/viewer/details/ws/SessionSuite.scala\nviewer/details/ws/test/src/graphx/viewer/details/ws/WsHostCodeSuite.scala\nviewer/details/ws/test/src/graphx/viewer/details/ws/WsHostMarkSuite.scala\nviewer/details/ws/test/src/graphx/viewer/details/ws/WsHostSuite.scala"
+    }
+  ]
+}

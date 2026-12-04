@@ -1,0 +1,15 @@
+Typed SemanticDB queries, preloaded in the session (no import). One line per item, no source text; capped lists end with "+N more: <exact call>" (pass show = n). Chain .main .test .byModule .map(_.at.path).distinct .size
+members(name: String, filter: String = "", inherited: Boolean = false, show: Int = 30)   declared signatures of a type / overloads of a method; members("Marks", filter = ":Option")
+enumCases(name: String, show: Int = 40)   enum cases or sealed subtypes with params; enumCases("UiEvent")
+fields(name: String, show: Int = 40)   constructor fields name: Type; fields("Span")
+callersOf(name: String, depth: Int = 1, scope: String = "all", show: Int = 30)   call sites path:line in Owner.method; callersOf("Marks.add", depth = 2, scope = "main")
+callPath(from: String, to: String, maxDepth: Int = 8, tests: Boolean = false, show: Int = 30)   shortest call chain, one hop per line; callPath("WsHost", "Marks.add")
+refCounts(name: String, show: Int = 40)   per module, main/test: type refs vs companion/member refs; refCounts("Span")
+testsReferencing(names: Seq[String] | name: String, more: String*)   test files with per-name counts; testsReferencing("Marks", "SceneDiff")
+subtypes(name: String, transitive: Boolean = true, show: Int = 30)   implementers; subtypes("Plugin")
+supertypes(name: String, show: Int = 30)   parents; supertypes("MarksSuite")
+whereIs(name: String, show: Int = 30)   every definition of a name with its site; whereIs("add")
+Rows as JSON: r.json (also r.main.json, r.all.json) prints one compact array of the row objects (at = "path:line") plus any "+N more" footer; use it when a program reads the rows next.
+Names: short name, Owner.member, qualified, or full SemanticDB symbol; an ambiguous name prints the candidates, pass the qualified one.
+Several queries in one eval: println(members("Marks")); println(callersOf("Marks.add").test.size)
+Not typed: describe("os.Path") for library types, searchText(regex) for config and string literals.

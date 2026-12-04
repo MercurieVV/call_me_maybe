@@ -1,6 +1,8 @@
 //> using scala 3.8.4
 //> using dep org.jetbrains.pty4j:pty4j:0.14.0
 //> using dep com.lihaoyi::upickle:4.4.3
+//> using file error-hints.scala
+//> using file knowledge.scala
 
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -31,6 +33,10 @@ object ReplBridge:
   private val ScalaVersion = sys.env.getOrElse("SCALA_REPL_SCALA_VERSION", "3.8.4")
   private val CoreVersion = sys.env.getOrElse("SCALA_REPL_CORE_VERSION", "0.9.1")
   private val CoreDependency = s"io.github.mercurievv::scalasemantic-core:$CoreVersion"
+  // the Analyzer behind queries.scala (findUsages, findSymbol, classHierarchy, methodOrTermSignature); same version as core
+  private val AnalysisDependency = s"io.github.mercurievv::scalasemantic-analysis:$CoreVersion"
+  // 1.8.0: the newest release whose TASTy reader accepts Scala 3.8 output (1.9+ is built with Scala 3.10, TASTy 28.10)
+  private val TastyQueryDependency = "ch.epfl.scala::tasty-query:1.8.0"
   private val EvalTimeout = Duration.ofSeconds(sys.env.get("SCALA_REPL_EVAL_TIMEOUT_SECONDS").flatMap(_.toLongOption).getOrElse(60L))
 
   private def skillDir(root: Path): Path =
@@ -40,7 +46,10 @@ object ReplBridge:
   private val PromptQuietPeriod = Duration.ofMillis(200)
   private val MaxRequestBytes = 1024 * 1024
 
-  private final case class SessionPaths(root: Path, directory: Path, socket: Path, log: Path)
+  /** definitions: this session's record of evaluated top-level definitions (what saveHelper copies from);
+    * helperReport: what the last REPL start did with the saved helpers. helpers.scala and notes.jsonl are shared by all
+    * sessions of the root and live next to them in directory. */
+  private final case class SessionPaths(root: Path, directory: Path, socket: Path, log: Path, definitions: Path, helperReport: Path, evals: Path)
 
   private val SessionName = "[A-Za-z0-9][A-Za-z0-9_-]{0,39}".r
   private val BindingName = "[A-Za-z_][A-Za-z0-9_]*".r
@@ -73,7 +82,8 @@ object ReplBridge:
       .digest((base.toString + "\u0000" + stem).getBytes(StandardCharsets.UTF_8))
     val socket = Paths.get(System.getProperty("java.io.tmpdir"),
       s"sr-${java.util.HexFormat.of().formatHex(key, 0, 10)}.sock")
-    SessionPaths(root, directory, socket, directory.resolve(s"$stem.log"))
+    SessionPaths(root, directory, socket, directory.resolve(s"$stem.log"),
+      directory.resolve(s"$stem.defs.scala"), directory.resolve(s"$stem.helper-load.tsv"), directory.resolve(s"$stem.evals"))
 
   private def privatePermissions(path: Path, permissions: Set[PosixFilePermission]): Unit =
     try Files.setPosixFilePermissions(path, permissions.asJava)
@@ -201,7 +211,12 @@ object ReplBridge:
     private var process: Option[PtyProcess] = None
 
     def start(): Unit =
-      val environment = System.getenv().asScala.toMap.updated("TERM", "dumb").asJava
+      val session = paths(root)
+      // the REPL's saveHelper / helpers / note / notes find the session state through these
+      val environment = System.getenv().asScala.toMap.updated("TERM", "dumb")
+        .updated("SCALA_REPL_STATE_DIR", session.directory.toString)
+        .updated("SCALA_REPL_DEFS_FILE", session.definitions.toString)
+        .updated("SCALA_REPL_HELPER_REPORT", session.helperReport.toString).asJava
       val command = Seq(
         "scala-cli",
         "repl",
@@ -210,18 +225,31 @@ object ReplBridge:
         "--dep",
         CoreDependency,
         "--dep",
+        AnalysisDependency,
+        "--dep",
         "com.lihaoyi::os-lib:0.11.5",
         "--dep",
         "io.circe::circe-parser:0.14.14",
         "--dep",
         "io.circe::circe-generic:0.14.14",
+        "--dep",
+        TastyQueryDependency,
         skillDir(root).resolve("markdown-navigation.scala").toString,
+        skillDir(root).resolve("describe.scala").toString,
+        skillDir(root).resolve("library-types.scala").toString,
+        skillDir(root).resolve("extensions.scala").toString,
+        skillDir(root).resolve("knowledge.scala").toString,
+        skillDir(root).resolve("notes.scala").toString,
+        skillDir(root).resolve("queries.scala").toString,
         "--repl-init-script-file",
         skillDir(root).resolve("repl-init.scala").toString
       )
+      // Compiled project classes (a directory or jar), so the REPL can call the types SemanticDB describes.
+      val extraClasspath = sys.env.get("SCALA_REPL_EXTRA_CLASSPATH").toSeq
+        .flatMap(_.split(java.io.File.pathSeparator).toSeq).filter(_.nonEmpty).flatMap(entry => Seq("--extra-jar", entry))
       val child =
         new PtyProcessBuilder()
-          .setCommand(command.toArray)
+          .setCommand((command ++ extraClasspath).toArray)
           .setEnvironment(environment)
           .setDirectory(root.toString)
           .start()
@@ -378,6 +406,11 @@ object ReplBridge:
           output.substring(0, markerIndex).trim
         finally Files.deleteIfExists(sourceFile)
 
+    /** The preloaded helper names, for "Not found" suggestions. */
+    def initText: String =
+      try Files.readString(skillDir(root).resolve("repl-init.scala"))
+      catch case NonFatal(_) => ""
+
     def stop(): Unit =
       process.foreach { child =>
         child.destroy()
@@ -396,6 +429,7 @@ object ReplBridge:
     var server: ServerSocketChannel = null
     try
       repl.start()
+      loadHelpers(repl, state, session)
       server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
       server.bind(UnixDomainSocketAddress.of(session.socket))
       privatePermissions(
@@ -410,7 +444,7 @@ object ReplBridge:
           val response =
             try
               val requestValue = ujson.read(readLine(input))
-              handleRequest(repl, state, requestValue) match
+              handleRequest(repl, state, session, requestValue) match
                 case (value, shouldStop) =>
                   stopping = shouldStop
                   value
@@ -436,12 +470,41 @@ object ReplBridge:
   private final class SessionState:
     private var token = UUID.randomUUID().toString
     private var registered = Vector.empty[Binding]
+    private var imported = Vector.empty[String]
+    private var defined = Vector.empty[Knowledge.Helper]
+    private var report = Knowledge.LoadReport(Vector.empty, Vector.empty)
+    private var evalSeq = -1
     def generation: String = token
+    /** Record the code of an accepted evaluation as <dir>/<n>.scala and return n (1, 2, ...; continues after the highest file already there,
+      * so a restarted bridge never overwrites). The worker hands back "eval #n" instead of pasting the code. Best effort: 0 when unwritable. */
+    def recordEval(dir: Path, code: String): Int =
+      scala.util.Try {
+        Files.createDirectories(dir)
+        if evalSeq < 0 then
+          val existing = scala.util.Using.resource(Files.list(dir))(_.iterator.asScala.toVector)
+          evalSeq = existing.flatMap(p => p.getFileName.toString.stripSuffix(".scala").toIntOption).maxOption.getOrElse(0)
+        evalSeq += 1
+        Files.writeString(dir.resolve(s"$evalSeq.scala"), code, StandardCharsets.UTF_8)
+        evalSeq
+      }.getOrElse(0)
+    def evalCount: Int = math.max(evalSeq, 0)
+    /** import lines of the evaluations that succeeded, so Extensions can see what the session imported */
+    def imports: Vector[String] = imported
+    def addImports(lines: Vector[String]): Unit = imported = (imported ++ lines).distinct
+    /** top-level definitions of the evaluations that succeeded (name, source), the source saveHelper copies */
+    def definitions: Vector[Knowledge.Helper] = defined
+    def setDefinitions(values: Vector[Knowledge.Helper]): Unit = defined = values
+    def helperReport: Knowledge.LoadReport = report
+    def setHelperReport(value: Knowledge.LoadReport): Unit = report = value
+    def helperJson: Obj = Obj(
+      "loaded" -> Arr.from(report.loaded.map(Str(_))),
+      "skipped" -> Arr.from(report.skipped.map((n, e) => Obj("name" -> n, "error" -> e))))
     def bindings: Vector[Binding] = registered
     def publish(values: Vector[Binding]): Unit = registered = registered ++ values
     def loseBindings(): Unit =
       token = UUID.randomUUID().toString
       registered = Vector.empty
+      imported = Vector.empty
     def response(fields: (String, Value)*): Obj =
       Obj.from(fields ++ Seq("session" -> Str(sessionName), "generation" -> Str(token),
         "bindings" -> Arr.from(registered.map(_.json))))
@@ -469,8 +532,62 @@ object ReplBridge:
           |Non-Scala files (docs, build files, .tsv instructions) stay readable with os.read and searchText.""".stripMargin)
     else None
 
-  private def guardedEval(repl: Repl, state: SessionState, operation: String, req: Obj): Obj =
-    val generation = req("generation").str
+  /** After a successful evaluation that imported something, tell the REPL (best effort), so describe's extension
+    * section covers the imported scope. The probe's output is dropped; a failure leaves the previous import list in place. */
+  private def reportImports(repl: Repl, state: SessionState, code: String): Unit =
+    val lines = code.linesIterator.map(_.trim).filter(l => l.startsWith("import ") && !l.contains("//")).toVector
+    if lines.nonEmpty then
+      state.addImports(lines)
+      def quoted(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+      scala.util.Try(repl.evaluate(s"Extensions.setSessionImports(Vector(${state.imports.map(quoted).mkString(", ")}))"))
+
+  /** Load the saved helpers (helpers.scala, after repl-init) one definition at a time. A definition that no longer
+    * compiles is skipped and reported (status, the log, and the helpers() listing); nothing here fails the startup.
+    * If the REPL itself dies on one, it is restarted and every helper is reported as not loaded.
+    */
+  private def loadHelpers(repl: Repl, state: SessionState, session: SessionPaths): Unit =
+    val saved = Knowledge.readHelpers(session.directory.resolve("helpers.scala"))
+    @scala.annotation.tailrec
+    def loop(rest: List[Knowledge.Helper], loaded: Vector[Knowledge.Helper], skipped: Vector[(String, String)]): (Vector[Knowledge.Helper], Vector[(String, String)]) =
+      rest match
+        case Nil => (loaded, skipped)
+        case helper :: tail =>
+          scala.util.Try(repl.evaluate(helper.source)) match
+            case scala.util.Success(_) => loop(tail, loaded :+ helper, skipped)
+            case scala.util.Failure(error) if repl.isAlive && !error.isInstanceOf[TimeoutException] =>
+              loop(tail, loaded, skipped :+ (helper.name -> Knowledge.errorLine(Option(error.getMessage).getOrElse(error.toString))))
+            case scala.util.Failure(error) =>
+              repl.restart()
+              (Vector.empty, saved.map(h => h.name -> s"REPL did not survive loading ${helper.name}: ${Knowledge.errorLine(Option(error.getMessage).getOrElse(error.toString))}").toVector)
+    val (loaded, skipped) = loop(saved.toList, Vector.empty, Vector.empty)
+    state.setHelperReport(Knowledge.LoadReport(loaded.map(_.name), skipped))
+    state.setDefinitions(loaded)
+    scala.util.Try {
+      Knowledge.writeHelpers(session.definitions, loaded)
+      Knowledge.writeAtomic(session.helperReport, Knowledge.renderReport(state.helperReport))
+    }
+    if saved.nonEmpty then
+      println(s"helpers: loaded ${loaded.size}, skipped ${skipped.size}" + skipped.map((n, e) => s"\n  skipped $n: $e").mkString)
+
+  private def guardedEval(repl: Repl, state: SessionState, session: SessionPaths, operation: String, req: Obj): Obj =
+    // Record the evaluation's top-level definitions before it runs, so saveHelper in the same evaluation finds them;
+    // a failed evaluation puts the previous record back.
+    val candidate = scala.util.Try(req("code").str).toOption.toVector.flatMap(Knowledge.definitions)
+      .map((name, source) => Knowledge.Helper(name, Knowledge.signature(source), "", source))
+    val merged = state.definitions.filterNot(d => candidate.exists(_.name == d.name)) ++ candidate
+    if candidate.nonEmpty then scala.util.Try(Knowledge.writeHelpers(session.definitions, merged))
+    scala.util.Try(runEval(repl, state, session, operation, req)) match
+      case scala.util.Success(response) =>
+        state.setDefinitions(merged)
+        response
+      case scala.util.Failure(error) =>
+        if candidate.nonEmpty then scala.util.Try(Knowledge.writeHelpers(session.definitions, state.definitions))
+        throw error
+
+  private def runEval(repl: Repl, state: SessionState, session: SessionPaths, operation: String, req: Obj): Obj =
+    // --generation is optional: without it the call runs against the current generation (the --require check still
+    // catches lost bindings); with it, a stale token is refused.
+    val generation = req.value.get("generation").collect { case Str(g) => g }.getOrElse(state.generation)
     require(generation == state.generation, "Session generation changed. Run status and inspect surviving bindings.")
     val code = req("code").str
     require(code.trim.nonEmpty, "Provide Scala code")
@@ -488,20 +605,29 @@ object ReplBridge:
       require(missing.isEmpty, s"Missing required bindings: ${missing.mkString(", ")}")
     val names = published.map(_.name)
     require(names.distinct == names && !names.exists(existing), "Published binding names must be new and unique")
+    val evalNumber = state.recordEval(session.evals, code)
     try
       val output = repl.evaluate(code)
+      reportImports(repl, state, code)
       if published.nonEmpty then
         val probe = published.map(binding => s"val _ = () => `${binding.name}`").mkString("\n")
         repl.evaluate(probe)
         state.publish(published)
-      state.response("ok" -> Bool(true), "output" -> Str(output))
+      state.response("ok" -> Bool(true), "output" -> Str(output), "eval" -> ujson.Num(evalNumber))
     catch
       case NonFatal(error) if !repl.isAlive || error.isInstanceOf[TimeoutException] =>
         state.loseBindings()
         repl.restart()
+        loadHelpers(repl, state, session)
         throw new RuntimeException(
           s"${Option(error.getMessage).getOrElse(error.toString)}\nREPL was restarted; previous definitions are lost."
         )
+      case NonFatal(error) if Option(error.getMessage).exists(_.startsWith("Scala REPL evaluation failed")) =>
+        // A wrong member or name: append the nearest real ones (see ErrorHints). The error text itself is unchanged.
+        val message = error.getMessage
+        val bound = state.bindings.map(_.name) ++ ErrorHints.apiNames(repl.initText)
+        val hint = ErrorHints.hint(message, bound, program => scala.util.Try(repl.evaluate(program)).toOption)
+        throw new RuntimeException(hint.fold(message)(h => s"$message\n$h"), error)
 
   private def parseEvaluation(operation: String, args: List[String]): Obj =
     def loop(rest: List[String], generation: Option[String], required: Vector[String], publish: Vector[String]): Obj =
@@ -511,22 +637,21 @@ object ReplBridge:
         case "--publish" :: binding :: tail => loop(tail, generation, required, publish :+ binding)
         case "--" :: tail =>
           require(tail.size == 1, "Provide one Scala argument or a quoted heredoc after --")
-          Obj("op" -> operation, "generation" -> generation.getOrElse(
-            throw new IllegalArgumentException("--generation is required")
-          ), "required" -> Arr.from(required.map(Str(_))), "publish" -> Arr.from(publish.map(Str(_))),
+          Obj("op" -> operation, "generation" -> generation.fold[Value](Null)(Str(_)),
+            "required" -> Arr.from(required.map(Str(_))), "publish" -> Arr.from(publish.map(Str(_))),
             "code" -> tail.head)
-        case _ => throw new IllegalArgumentException(s"$operation requires --generation and code after --")
+        case _ => throw new IllegalArgumentException(s"$operation needs code after --: scala_repl_add $operation --require NAME -- <<'EOF' ... EOF")
     loop(args, None, Vector.empty, Vector.empty)
 
-  private def handleRequest(repl: Repl, state: SessionState, value: Value): (Obj, Boolean) =
+  private def handleRequest(repl: Repl, state: SessionState, session: SessionPaths, value: Value): (Obj, Boolean) =
     val requestObject = value match
       case obj: Obj => obj
       case _ => throw new IllegalArgumentException("Request must be a JSON object")
     requestObject.value.get("op") match
       case Some(Str("status")) =>
-        state.response("ok" -> Bool(true), "pid" -> Str(ProcessHandle.current().pid().toString)) -> false
+        state.response("ok" -> Bool(true), "pid" -> Str(ProcessHandle.current().pid().toString), "helpers" -> state.helperJson, "evals" -> ujson.Num(state.evalCount)) -> false
       case Some(Str(operation @ ("init" | "continue"))) =>
-        guardedEval(repl, state, operation, requestObject) -> false
+        guardedEval(repl, state, session, operation, requestObject) -> false
       case Some(Str("eval")) =>
         throw new IllegalArgumentException("Use init or continue with the current generation")
       case Some(Str("stop")) =>
@@ -580,12 +705,18 @@ object ReplBridge:
           System.err.println(ujson.write(Obj(
             "session" -> result("session"),
             "generation" -> result("generation"),
+            "eval" -> result("eval"),
             "bindings" -> result("bindings")
           )))
         case "stop" =>
           if rest.nonEmpty then throw new IllegalArgumentException("stop takes no additional arguments")
           sendRequest(root, Obj("op" -> Str("stop")))
-          println("REPL stopped")
+          // The server answers before it shuts down; wait until it has removed its socket, so an immediate start
+          // does not connect to the closing server ("Bridge connection closed before sending a request").
+          val socket = paths(root).socket
+          val deadline = System.nanoTime() + 30_000_000_000L
+          while Files.exists(socket) && System.nanoTime() < deadline do Thread.sleep(50)
+          println(if Files.exists(socket) then "REPL stopping (socket still present after 30 s)" else "REPL stopped")
         case "serve" =>
           if rest.nonEmpty then throw new IllegalArgumentException("serve takes no additional arguments")
           serve(root)

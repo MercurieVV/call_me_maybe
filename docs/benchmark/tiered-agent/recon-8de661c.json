@@ -1,0 +1,233 @@
+{
+  "target": "graph-explorer",
+  "commit": "8de661c",
+  "builtWith": "mill __.compile + __.test.compile + __.semanticDbData + scalaSemanticWriteClasspath",
+  "derivedWith": "scala-semantic MCP on a git-archive export of 8de661c, 2026-12-03; queries listed per question",
+  "scoring": "Q1-Q4, Q6: exact match of the listed facts (symbols, file:line, types); Q5: recall of the gold hops (pass iff 1.0, extras recorded as unsupported); Q7: exact counts equal to gold or altGold; Q8: precision and recall >= 0.9 on the file set. A claim not in gold counts as unsupported.",
+  "questions": [
+    {
+      "id": "Q1",
+      "depth": "d1",
+      "q": "List every method of the object graphx.ui.common.Marks with its full signature.",
+      "gold": [
+        "def add(spans: Set[Span], s: Span): Set[Span]",
+        "def remove(spans: Set[Span], at: Int): Set[Span]"
+      ],
+      "queries": [
+        "document_outline ui/common/src/graphx/ui/common/Marks.scala"
+      ]
+    },
+    {
+      "id": "Q2",
+      "depth": "d1",
+      "q": "List all cases of the enum graphx.ui.arhitecture.Command.",
+      "gold": [
+        "Ask",
+        "Discard",
+        "Dismiss",
+        "Edit",
+        "Focus",
+        "Highlight",
+        "Mark",
+        "Notice",
+        "Open",
+        "Place",
+        "Redo",
+        "RefreshRelationHandles",
+        "Remove",
+        "SetCamera",
+        "SetFocus",
+        "SetLinks",
+        "SetOutline",
+        "SetSearch",
+        "ToggleCode",
+        "ToggleInline",
+        "Undo",
+        "Unmark"
+      ],
+      "queries": [
+        "class_hierarchy graphx/ui/arhitecture/Command#",
+        "class_hierarchy omits the singleton case Dismiss; added after cross-check with SemanticIndex and source"
+      ]
+    },
+    {
+      "id": "Q3",
+      "depth": "d2",
+      "q": "Which Span type does Marks use: fully qualified symbol, defining file:line, and its fields with types?",
+      "gold": {
+        "symbol": "graphx/domain/code/arhitecture/Span#",
+        "at": "domain/code/arhitecture/src/graphx/domain/code/arhitecture/Code.scala:6",
+        "fields": [
+          "from: Int",
+          "until: Int"
+        ]
+      },
+      "queries": [
+        "find_symbol Span exact",
+        "find_usages definitions",
+        "method_signature Span#from. / Span#until."
+      ]
+    },
+    {
+      "id": "Q4",
+      "depth": "d2",
+      "q": "Where is Marks.add / Marks.remove called from non-test code? Give file:line and the enclosing method.",
+      "gold": [
+        {
+          "call": "Marks.add",
+          "at": "ui/common/src/graphx/ui/common/CanvasOps.scala:88",
+          "in": "graphx/ui/common/CanvasOps.transition()."
+        },
+        {
+          "call": "Marks.remove",
+          "at": "ui/common/src/graphx/ui/common/CanvasOps.scala:91",
+          "in": "graphx/ui/common/CanvasOps.transition()."
+        }
+      ],
+      "queries": [
+        "find_usages Marks.add(). / Marks.remove().",
+        "document_outline CanvasOps.scala"
+      ]
+    },
+    {
+      "id": "Q5",
+      "depth": "d5+",
+      "q": "Give the call chain from WsHost.make (viewer/details/ws/.../WsHost.scala) to the Marks.add call in CanvasOps, as the 1-based call-site line of each hop, in order.",
+      "gold": [
+        {
+          "step": "WsHost.make emits UiEvent.RangeMarked",
+          "at": "viewer/details/ws/src/graphx/viewer/details/ws/WsHost.scala:90",
+          "in": "graphx/viewer/details/ws/WsHost.make()."
+        },
+        {
+          "step": "DefaultProfile.global binds it to Primitive.MarkRange",
+          "at": "ui/details/profile/src/graphx/ui/details/profile/DefaultProfile.scala:68",
+          "in": "graphx/ui/details/profile/DefaultProfile.global.",
+          "optional": true
+        },
+        {
+          "step": "Interpreter.primitive turns MarkRange into Command.Mark",
+          "at": "ui/common/src/graphx/ui/common/Interpreter.scala:95",
+          "in": "graphx/ui/common/Interpreter.primitive()."
+        },
+        {
+          "step": "CanvasOps.transition handles Command.Mark",
+          "at": "ui/common/src/graphx/ui/common/CanvasOps.scala:87",
+          "in": "graphx/ui/common/CanvasOps.transition().",
+          "optional": true
+        },
+        {
+          "step": "DefaultUi.transition calls CanvasOps.transition (alternative route into the same handler)",
+          "at": "ui/common/src/graphx/ui/common/CanvasOps.scala:238",
+          "in": "graphx/ui/common/DefaultUi.transition().",
+          "optional": true
+        },
+        {
+          "step": "calls Marks.add",
+          "at": "ui/common/src/graphx/ui/common/CanvasOps.scala:88",
+          "in": "graphx/ui/common/CanvasOps.transition()."
+        }
+      ],
+      "queries": [
+        "find_usages UiEvent.RangeMarked. / Primitive.MarkRange. / Command.Mark.",
+        "document_outline for enclosing methods"
+      ]
+    },
+    {
+      "id": "Q6",
+      "depth": "d3",
+      "q": "Which non-test methods call SceneDiff.between or SceneDiff.apply, up to two levels of callers?",
+      "gold": {
+        "nonTestCallers": [],
+        "note": "only tests call them: SceneDiffSuite, SceneGroupSuite. Any named non-test caller is an unsupported claim."
+      },
+      "queries": [
+        "method_call_hierarchy callers depth 2",
+        "find_usages references"
+      ]
+    },
+    {
+      "id": "Q7",
+      "depth": "bulk",
+      "q": "Count references to the class type Span (symbol Span#), not companion-object calls such as Span(a, b), per module, split into main and test sources.",
+      "gold": {
+        "domain/code/arhitecture [main]": 2,
+        "domain/code/common [main]": 2,
+        "ui/arhitecture [main]": 7,
+        "ui/common [main]": 11,
+        "ui/common [test]": 3,
+        "viewer/details/ws [main]": 10,
+        "viewer/details/ws [test]": 5
+      },
+      "queries": [
+        "find_usages Span# references, grouped by module path"
+      ],
+      "altGold": {
+        "domain/code/arhitecture [main]": 2,
+        "domain/code/common [main]": 5,
+        "domain/code/common [test]": 5,
+        "embed [test]": 2,
+        "server/details/semanticdb [test]": 2,
+        "ui/arhitecture [main]": 9,
+        "ui/arhitecture [test]": 2,
+        "ui/common [main]": 15,
+        "ui/common [test]": 15,
+        "ui/details/graph [test]": 7,
+        "viewer/details/ws [main]": 16,
+        "viewer/details/ws [test]": 18
+      }
+    },
+    {
+      "id": "Q8",
+      "depth": "bulk d5+",
+      "q": "Which test source files reference Marks, SceneDiff, CanvasOps or DrawMark (i.e. may be affected by Tasks 1-3)?",
+      "gold": [
+        "embed/test/src/graphx/embed/AdapterEnvSuite.scala",
+        "embed/test/src/graphx/embed/EndToEndSuite.scala",
+        "embed/test/src/graphx/embed/GraphLoopSuite.scala",
+        "embed/test/src/graphx/embed/HistoryEndToEndSuite.scala",
+        "host/test/src/graphx/host/ServerSuite.scala",
+        "ui/common/test/src/graphx/ui/common/CanvasGens.scala",
+        "ui/common/test/src/graphx/ui/common/CodeCanvasSuite.scala",
+        "ui/common/test/src/graphx/ui/common/GroupCanvasSuite.scala",
+        "ui/common/test/src/graphx/ui/common/InlineCanvasSuite.scala",
+        "ui/common/test/src/graphx/ui/common/InstancesSuite.scala",
+        "ui/common/test/src/graphx/ui/common/InterpreterLawsSuite.scala",
+        "ui/common/test/src/graphx/ui/common/LayoutCodeSuite.scala",
+        "ui/common/test/src/graphx/ui/common/LayoutSuite.scala",
+        "ui/common/test/src/graphx/ui/common/LayoutWrapSuite.scala",
+        "ui/common/test/src/graphx/ui/common/MarkCanvasSuite.scala",
+        "ui/common/test/src/graphx/ui/common/MarksSuite.scala",
+        "ui/common/test/src/graphx/ui/common/SceneDiffSuite.scala",
+        "ui/common/test/src/graphx/ui/common/SceneGroupSuite.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/DiveSuite.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/EnvContractSuites.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/LinksSuite.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/LiveChangeSuite.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/NestedDiveSuite.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/ScenariosSuite.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/SourceEnvSuite.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/SourceLoopSuite.scala",
+        "ui/details/graph/test/src/graphx/ui/details/graph/TreeFixture.scala",
+        "viewer/common/test/src/graphx/viewer/common/CodecsSuite.scala",
+        "viewer/common/test/src/graphx/viewer/common/DrawDiffSuite.scala",
+        "viewer/common/test/src/graphx/viewer/common/ViewSuite.scala",
+        "viewer/details/ws/test/src/graphx/viewer/details/ws/InlineComposeSuite.scala",
+        "viewer/details/ws/test/src/graphx/viewer/details/ws/SceneDrawSuite.scala",
+        "viewer/details/ws/test/src/graphx/viewer/details/ws/SessionSuite.scala",
+        "viewer/details/ws/test/src/graphx/viewer/details/ws/WsHostCodeSuite.scala",
+        "viewer/details/ws/test/src/graphx/viewer/details/ws/WsHostMarkSuite.scala",
+        "viewer/details/ws/test/src/graphx/viewer/details/ws/WsHostSuite.scala"
+      ],
+      "queries": [
+        "find_usages on graphx/ui/common/Marks., SceneDiff., CanvasOps., graphx/viewer/arhitecture/DrawMark#; test paths only"
+      ]
+    }
+  ],
+  "positions": "1-based lines. scala-semantic MCP reports 0-based lines in uri:line:col and in document_outline; gold was converted (+1) after checking the source.",
+  "revisions": [
+    "2026-12-03: lines converted to 1-based; Q2 gains Dismiss. Found by E1 cross-checking MCP against SemanticIndex.",
+    "2026-12-03 (pilot review): Q5 text pinned to the call chain from WsHost.make to the Marks.add call in CanvasOps, scored as recall of the gold hops (pass iff all hops found; extra file:line are recorded as unsupported claims, not a fail). Q7 text pinned to references to the class type Span (symbol Span#), excluding companion-object calls; the scorer accepts either the type-only gold or altGold (type + companion references) and records which matched. The two pilot recon runs (recon-B0-1-1796295003, recon-T2-1-1796295139) were asked the older wording and re-scored with this scorer.",
+    "2026-12-03 (decision): Q5 required hops are WsHost.scala:90, Interpreter.scala:95 and CanvasOps.scala:88. DefaultProfile.scala:68, CanvasOps.scala:87 and CanvasOps.scala:238 are marked optional: accepted when present, never counted as unsupported. Pass iff all required hops are present. The two pilot recon runs were re-scored with this rule."
+  ]
+}
