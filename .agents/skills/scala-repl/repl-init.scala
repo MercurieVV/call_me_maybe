@@ -239,6 +239,36 @@ def mdCreate(path: String, content: String): Either[String, MarkdownNavigation.D
 def mdReplaceUnique(path: String, anchor: String, replacement: String): Either[String, MarkdownNavigation.Document] =
   MarkdownNavigation.replaceUnique(semanticProjectRoot, path, anchor, replacement)
 
+// Markdown navigation and typed build/test (mdbuild.scala): compact rows, one line each, "+N more: <exact call>" when capped, .json for programs.
+// Use these instead of reading, grepping or tailing .md files and instead of raw mill output.
+lazy val mdCorpusDocs: Vector[(String, Vector[String])] = corpus.iterator.filter(_.path.endsWith(".md")).map(d => (d.path, d.lines)).toVector
+def mdScope(pathPrefix: String): Vector[(String, Vector[String])] =
+  mdCorpusDocs.filter((p, _) => p.startsWith(pathPrefix) && (pathPrefix.startsWith(".") || !p.split('/').exists(_.startsWith("."))))
+def qlit(s: String): String = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+// heading tree, one line each: level, title, line range, size; mdOutline("docs/decisions.md", maxLevel = 2)
+def mdOutline(path: String, maxLevel: Int = 3, show: Int = 30): Qr[MdNav.MdHead] = { val d = mdDocument(path); MdNav.outline(d.path, d.lines, maxLevel, show) }
+// one section: heading text (exact, else regex) -> body to the first nested heading, nested titles as a note; mdSection("ARCHITECTURE.md", "Modules", show = 60, nested = true); width = n cuts long lines (default 240)
+def mdSection(path: String, heading: String, show: Int = 40, nested: Boolean = false, width: Int = 240): Qr[MdNav.MdLine] = { val d = mdDocument(path); MdNav.section(d.path, d.lines, heading, show, nested, width) }
+// the last n sections of an append-only log with their first lines (entry level = the commonest H2/H3, or level = 2)
+def mdRecent(path: String, n: Int = 3, lines: Int = 2, level: Int = 0): Qr[MdNav.MdEntry] = { val d = mdDocument(path); MdNav.recent(d.path, d.lines, n, lines, level) }
+// matches as path:line in "Section title" over the Markdown files (hidden dirs skipped unless the prefix starts with a dot); replaces grepping .md
+def mdFind(regex: String, pathPrefix: String = "", show: Int = 30, snippet: Boolean = true): Qr[MdNav.MdHit] =
+  MdNav.find(mdScope(pathPrefix), regex, show, snippet, n => s"mdFind(${qlit(regex)}, pathPrefix = ${qlit(pathPrefix)}, show = $n)")
+// which Markdown files link to a file: path:line in "Section"; mdLinksTo("docs/user-stories/001-drill-down-through-layers.md")
+def mdLinksTo(target: String, pathPrefix: String = "", show: Int = 30): Qr[MdNav.MdBack] =
+  MdNav.linksTo(mdScope(pathPrefix), target, (src, t) => MarkdownNavigation.resolveLocalLink(semanticProjectRoot, src, t), show, n => s"mdLinksTo(${qlit(target)}, pathPrefix = ${qlit(pathPrefix)}, show = $n)")
+
+// mill --no-daemon in the background, one at a time; a call returns within waitSec (default 50, max 55): "still running" = call the same function again.
+// The full output stays in .repl-session/build-last.log; the result is the status line plus errors/failures only.
+lazy val builds = Builds(BuildRunner(os.Path(semanticProjectRoot), invocationLog = Some(os.Path(semanticProjectRoot) / ".repl-session" / "mill-invocations.log")), semanticProjectRoot, f => corpus.find(_.path.endsWith("/" + f)).map(_.path), os.Path(semanticProjectRoot) / ".repl-session")
+// compile one module (ui.common, ui/common, ui.common.test): "ok" or errors as path:line: message (deduplicated, capped)
+def compile(module: String, show: Int = 15, waitSec: Int = 50): Qr[Mb.BuildRow] = builds.compile(module, show, waitSec)
+// run a module's tests (only = a suite glob for testOnly): passed/failed/ignored counts, failed tests as path:line Suite.test: first assertion line
+def test(module: String, only: String = "", show: Int = 10, waitSec: Int = 50): Qr[Mb.BuildRow] = builds.test(module, only, show, waitSec)
+// test suites of a module without running: path:line Suite N tests (literal test("...") calls; names = true lists them)
+def testsOf(module: String, names: Boolean = false, show: Int = 40): Qr[Mb.SuiteRow] = Mb.testsOf(corpus.iterator.map(d => (d.path, d.lines)).toVector, module, names, show)
+def cancelBuilds(): String = builds.cancel()
+
 // run an external command (git, gh, aws, az, psql, sbt) and return exit code + output; no temp files or sleeps
 val shAlternatives: Map[String, String] = Map(
   "grep" -> "corpus/searchText/ctx/usagesOf", "rg" -> "corpus/searchText/ctx/usagesOf", "find" -> "corpus or os.walk",

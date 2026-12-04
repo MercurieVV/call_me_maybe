@@ -53,13 +53,13 @@ print_tools() {
 print_help() {
   case "${1:-}" in
     "") section index; echo; print_saved ;;
-    queries|describe|text|markdown|shell|knowledge) section "$1"; section notes ;;
+    queries|describe|text|markdown|mdbuild|shell|knowledge) section "$1"; section notes ;;
     preloaded) print_preloaded ;;
     tools) print_tools ;;
     all)
-      for t in index queries describe text markdown shell knowledge notes; do section "$t"; echo; done
+      for t in index queries describe text markdown mdbuild shell knowledge notes; do section "$t"; echo; done
       print_preloaded; print_saved; print_tools; usage ;;
-    *) echo "unknown help topic '$1'; topics: queries describe text markdown shell knowledge preloaded tools all" ;;
+    *) echo "unknown help topic '$1'; topics: queries describe text markdown mdbuild shell knowledge preloaded tools all" ;;
   esac
 }
 

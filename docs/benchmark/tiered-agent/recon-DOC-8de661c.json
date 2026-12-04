@@ -1,0 +1,142 @@
+{
+  "target": "graph-explorer",
+  "commit": "8de661c",
+  "set": "DOC",
+  "builtWith": "git archive 8de661c into a scratch copy; mill --no-daemon ui.common.test (full run, then the same with graph.common.compile and graph.common.test.compile); Markdown facts read straight from the files with git show / grep -n / grep -rl, never through the new md/build helpers",
+  "derivedWith": "2026-12-04. D1: grep -n '^## ' docs/decisions.md (ADR-0010 heading at line 70). D2: grep -n '^## ' ARCHITECTURE.md (5 headings, no H1). D3: the last three '## ADR-' headings of docs/decisions.md (lines 1101, 1108, 1115). D4: grep -n '^#' docs/user-stories/*.md: only 002-layers-as-bands.md has 'Decision of the owner (2026-11-15)' (001 has 'Decisions of the owner (2026-11-14)'), line 26. D5: grep -rl '001-drill-down-through-layers.md' --include=*.md . (17 files: a link in user-stories/README.md, plain path mentions elsewhere). D6: sum of 'Test run X finished: F failed, I ignored, T total' over the 20 suites of mill ui.common.test = 164 total, 0 failed, 0 ignored (clean copy, exit 0). D7: the same run, graphx.ui.common.InstancesSuite = 22 total (a law suite: 4 literal test(...) calls but 22 run, so a static scan gives the wrong count); class declared at line 15. D8: mill graph.common.compile and graph.common.test.compile both exit 0 on the prepared copy.",
+  "scoring": "Generic scorers (kind): record = every gold key matches the answer key (strings compared without case, backticks and surrounding whitespace; 'path:line' values compare by path suffix and line; numbers and booleans equal, a numeric or 'true'/'false' string is accepted); records = an array of such objects, same length, same order; pathset = precision and recall >= 0.9 on a set of repo-relative paths. A claim not in gold counts as unsupported only for pathset.",
+  "questions": [
+    {
+      "id": "D1",
+      "kind": "record",
+      "depth": "d1",
+      "q": "Which entry of docs/decisions.md records the decision to build with Mill? Give its id (ADR-NNNN), the heading text after the dash, and the 1-based line of its heading.",
+      "hint": "JSON object {\"id\": \"ADR-NNNN\", \"heading\": \"<heading text after the dash>\", \"at\": \"docs/decisions.md:<line>\"}",
+      "gold": {
+        "id": "ADR-0010",
+        "heading": "Build with Mill on Scala 3.8.4",
+        "at": "docs/decisions.md:70"
+      }
+    },
+    {
+      "id": "D2",
+      "kind": "records",
+      "depth": "d1",
+      "q": "List the second-level (##) sections of ARCHITECTURE.md in file order, each with the 1-based line of its heading.",
+      "hint": "JSON array of {\"title\": \"<heading text>\", \"line\": <number>}, in file order",
+      "gold": [
+        {
+          "title": "Modules (what each is for)",
+          "line": 17
+        },
+        {
+          "title": "How a click becomes a change",
+          "line": 42
+        },
+        {
+          "title": "Recipes",
+          "line": 58
+        },
+        {
+          "title": "Laws and tests",
+          "line": 79
+        },
+        {
+          "title": "What is not built or not decided",
+          "line": 86
+        }
+      ]
+    },
+    {
+      "id": "D3",
+      "kind": "records",
+      "depth": "d1",
+      "q": "Give the id and the title of the last three entries of docs/decisions.md (an append-only log), newest first.",
+      "hint": "JSON array of {\"id\": \"ADR-NNNN\", \"title\": \"<heading text after the dash>\"}, newest first",
+      "gold": [
+        {
+          "id": "ADR-0093",
+          "title": "Highlight a range: marks belong to the code"
+        },
+        {
+          "id": "ADR-0092",
+          "title": "The camera refits when a code box opens, closes or changes size"
+        },
+        {
+          "id": "ADR-0091",
+          "title": "Call sites are indexed once per reading of the SemanticDB documents"
+        }
+      ]
+    },
+    {
+      "id": "D4",
+      "kind": "record",
+      "depth": "d1",
+      "q": "Which file under docs/user-stories has a section headed \"Decision of the owner\" dated 2026-11-15? Give the file and the 1-based line of that heading.",
+      "hint": "JSON object {\"file\": \"<repo-relative path>\", \"at\": \"<path>:<line>\"}",
+      "gold": {
+        "file": "docs/user-stories/002-layers-as-bands.md",
+        "at": "docs/user-stories/002-layers-as-bands.md:26"
+      }
+    },
+    {
+      "id": "D5",
+      "kind": "pathset",
+      "depth": "d2",
+      "q": "Which Markdown files in the repository mention the file name 001-drill-down-through-layers.md, as a link or as plain text? Give every file, repo-relative.",
+      "hint": "JSON array of repo-relative paths",
+      "gold": [
+        "docs/decisions.md",
+        "docs/superpowers/plans/2026-11-14-clickable-host.md",
+        "docs/superpowers/plans/2026-11-14-focus-slice-a-model.md",
+        "docs/superpowers/plans/2026-11-14-focus-slice-b-protocol.md",
+        "docs/superpowers/plans/2026-11-14-focus-slice-c-canvas.md",
+        "docs/superpowers/plans/2026-11-15-follow-a-call.md",
+        "docs/superpowers/plans/2026-11-15-highlight-a-range.md",
+        "docs/superpowers/plans/2026-11-15-module-containers.md",
+        "docs/superpowers/plans/2026-11-15-virtual-inlining.md",
+        "docs/superpowers/specs/2026-11-14-clickable-host-design.md",
+        "docs/superpowers/specs/2026-11-14-focus-and-layers-design.md",
+        "docs/superpowers/specs/2026-11-14-focus-canvas-design.md",
+        "docs/superpowers/specs/2026-11-15-follow-a-call-design.md",
+        "docs/superpowers/specs/2026-11-15-highlight-a-range-design.md",
+        "docs/superpowers/specs/2026-11-15-module-containers-design.md",
+        "docs/superpowers/specs/2026-11-15-virtual-inlining-design.md",
+        "docs/user-stories/README.md"
+      ]
+    },
+    {
+      "id": "D6",
+      "kind": "record",
+      "depth": "d2",
+      "q": "Run the tests of the Mill module ui.common.test. How many tests ran in total, and how many failed?",
+      "hint": "JSON object {\"total\": <number>, \"failed\": <number>}",
+      "gold": {
+        "total": 164,
+        "failed": 0
+      }
+    },
+    {
+      "id": "D7",
+      "kind": "record",
+      "depth": "d2",
+      "q": "How many tests does the suite graphx.ui.common.InstancesSuite (module ui.common.test) run, and where is its class declared?",
+      "hint": "JSON object {\"tests\": <number>, \"at\": \"<path>:<line of the class declaration>\"}",
+      "gold": {
+        "tests": 22,
+        "at": "ui/common/test/src/graphx/ui/common/InstancesSuite.scala:15"
+      }
+    },
+    {
+      "id": "D8",
+      "kind": "record",
+      "depth": "d1",
+      "q": "Do the Mill modules graph.common and graph.common.test compile without errors?",
+      "hint": "JSON object {\"graph.common\": true|false, \"graph.common.test\": true|false}",
+      "gold": {
+        "graph.common": true,
+        "graph.common.test": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+1000-01] Running Test Class demo.CalcSpec
+1000-01] Test run demo.CalcSpec started
+1000-01] demo.CalcSpec:
+1000-01] - adds numbers
+1000-01] - divides *** FAILED ***
+1000-01]   4 did not equal 5 (CalcSpec.scala:21)
+1000-02] Running Test Class demo.OtherSpec
+1000-02] Test run demo.OtherSpec started
+1000-02] Test run demo.OtherSpec finished: 0 failed, 1 ignored, 3 total 0.01s
+1000-01] Test run demo.CalcSpec finished: 1 failed, 0 ignored, 4 total 0.05s
+1000/1000, 1 FAILED] mill demo.test 3s

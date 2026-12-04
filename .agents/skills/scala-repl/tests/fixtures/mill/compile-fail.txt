@@ -1,0 +1,26 @@
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by scala.runtime.LazyVals$ (file:/opt/homebrew/Cellar/mill/1.1.8/libexec/mill)
+WARNING: Please consider reporting this to the maintainers of class scala.runtime.LazyVals$
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+mill ui.common.compile
+400] ui.common.compile compiling 1 Scala source to out/ui/common/compile.dest/classes ...
+400] [error] ui/common/src/graphx/ui/common/Marks.scala:20:18
+400]   val bad: Int = "x"
+400]                  ^^^
+400] Found:    ("x" : String)
+400] Required: Int
+400] 
+400] [error] ui/common/src/graphx/ui/common/Marks.scala:21:23
+400]   val worse: String = 3
+400]                       ^
+400] Found:    (3 : Int)
+400] Required: String
+400] 
+400] [error] ui/common/src/graphx/ui/common/Marks.scala:22:11
+400]   def f = missingName + 1
+400]           ^^^^^^^^^^^
+400] Not found: missingName
+400] 
+400] [error] three errors found
+400/400, 1 FAILED] mill ui.common.compile 3s
+400] [error] ui.common.compile Compilation failed

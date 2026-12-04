@@ -1,5 +1,5 @@
 ## index
-scala_repl_add help [topic]   topics: queries describe text markdown shell knowledge preloaded tools all
+scala_repl_add help [topic]   topics: queries describe text markdown mdbuild shell knowledge preloaded tools all
 Run: start (once) or status; init for the first eval, continue --require NAME -- <<'SCALA' ... SCALA after it (quoted heredoc, nothing after
 the closing line; no pipes, redirects, grep/rg/sed/cat/awk). Filter, group and sort in Scala; println the compact result.
 Scala code questions: call these first (SemanticDB, exact; one line per item, no source text, "+N more: <exact next call>" when capped).
@@ -12,8 +12,9 @@ Several can print in one eval.
   testsReferencing("Marks", "SceneDiff")             test files with per-name counts
   subtypes("Plugin")  supertypes("X")  whereIs("add")   implementers; parents; every definition of a name with its site
 Names: short name, Owner.member, qualified name or full SemanticDB symbol; an ambiguous one prints one candidate line, pick from it.
+Markdown and build: mdOutline mdSection mdRecent mdFind mdLinksTo compile test testsOf (help mdbuild): one compact line each, instead of cat/grep/tail on .md or raw mill output.
 Results are typed Vectors (.map .filter .size .head .main .test .byModule). Text search (searchText, ctx) is for config and string literals.
-Also: describe("os.Path") library types, brief(regex), bodyOf("Owner.name"), note/saveHelper. Details: help queries | describe | text | markdown | shell | knowledge
+Also: describe("os.Path") library types, brief(regex), bodyOf("Owner.name"), note/saveHelper. Details: help queries | describe | text | markdown | mdbuild | shell | knowledge
 
 ## queries
 Code navigation over the SemanticDB index, one call per question. Items are typed (At, Caller, Step, RefCount, TestHit, Sub, Def, Case, Field, Sig);
@@ -34,6 +35,19 @@ Every evaluation is saved as .repl-session/<session>.evals/<n>.scala (default se
 Chaining: r.main / r.test filter by source set, r.byModule counts per module, r.map(_.at.path).distinct, r.size; callersOf("X").test.map(_.at.path).distinct.
 Main/test: a test directory before src (ui/common/test/src) or right after it (P/src/test/scala); module = path up to src/test/main.
 Facts to remember: the static graph stops at callbacks and function values; read the note it prints and continue with callersOf on the names it lists.
+
+## mdbuild
+Markdown and build/test results as Qr rows (one line each, "+N more: <exact call>" when capped, .json for a program). Do not cat/grep/tail .md files or read raw mill output.
+  mdOutline("docs/decisions.md", maxLevel = 3, show = 40)        heading tree: ## title  L12-40  1.2K (level, line range, chars); header gives lines/chars/sections
+  mdSection("ARCHITECTURE.md", "Modules", show = 40, nested = false, width = 240)   one section: heading exact (case-insensitive) or regex; body to the first nested heading, nested titles + line ranges as a note; nested = true adds their bodies
+  mdRecent("docs/decisions.md", n = 3, lines = 2)                last n sections of an append-only log (file order, last = newest) with first lines; level = 2 forces the entry level
+  mdFind("session", pathPrefix = "docs/", show = 30)             path:line in "Section title"  snippet; hidden dirs (.dsh) skipped unless the prefix starts with a dot
+  mdLinksTo("docs/user-stories/001-x.md")                        which .md files link to that file: path:line in "Section" [label]
+  compile("ui.common")                                           ok (N warnings) or errors as path:line: message, deduplicated; compile("ui.common.test") for test sources
+  test("ui.common", only = "MarksSuite")                         passed/failed/ignored (total, suites, seconds) + failed tests as path:line Suite.test: first assertion line; only = testOnly suite glob
+  testsOf("ui.common", names = true)                             suites with literal test("...") counts, no run (law/checkAll suites say "generated"); test(...) gives run totals
+Builds run as mill --no-daemon in the background, one at a time, and every call returns within waitSec (50): "still running ... call again" means call the same function again (never sleep or poll).
+Full output is kept in .repl-session/build-last.log (not for reading unless a result says no error was parsed). cancelBuilds() kills a running build. Module = Mill path: ui.common, ui/common or ui.common.test.
 
 ## describe
   println(describe("Marks")); println(describe("Marks", filter = ":Option", page = 2)); println(describeSym("pkg/Marks."))

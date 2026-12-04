@@ -137,3 +137,90 @@ QJ = QI + worker returns answers with path:line and "code: eval #n" (no pasted c
 - No format failures in these 18 runs (2 of 18 in rounds 3-4), too few to credit `.json`.
 - Verdict: 3+4 are neutral on cost at this task size; keep them for precision (machine-readable rows, code by reference) and for longer
   worker sessions, where pasted code and prose grow the parent context.
+
+## Round 6: MCP-direct (M) and Sonnet parent with D (2026-12-04)
+
+M = Haiku parent with only the scala-semantic MCP tools (no REPL, no worker). D/sonnet = arm D with a Sonnet parent. One run at a time,
+work dir `.../scratchpad/bench/typed8`. Stopped by the budget gate after 7 runs: ledger $8.3980 of $8.60.
+
+| arm | set | costs | mean | scores | parent requests | tool calls | peak context |
+|---|---|---|---:|---|---|---|---|
+| M (Haiku, MCP) | A2 | 0.0233, 0.0286, 0.0316 | 0.0278 | 6, 6, 5 | 13-21 | 39-52 MCP | 64-86K |
+| M (Haiku, MCP) | B | 0.0317 | 0.0317 | 7 | 21 | 66 MCP | 70K |
+| D (Haiku, REPL) round 4 | A2 / B | | 0.0055 / 0.0069 | 8 x6 | 3-4 | 2-4 evals | 22-26K |
+| D (Sonnet, REPL) | A2 | 0.1118, 0.1201, 0.0858 | 0.1059 | 8, 8, 8 | 3-4 | 2-3 evals | 20-28K |
+
+- MCP-direct is ~5x the cost of D at a lower score (A2 5.7/8 vs 8/8): the parent makes 40-66 MCP calls, each answer a separate tool
+  result, and its context grows to 64-86K. The typed queries win because one evaluation answers several questions, compactly.
+- Sonnet parent with D: same 8/8, same 2-3 evaluations, ~19x the Haiku cost; nearly all of it is Sonnet's per-request price on a ~20K
+  system prompt, not query output (4-19K chars). Not measured: Sonnet parent + Haiku worker (QJ), the remaining open comparison.
+
+## Round 7: Markdown and build/test helpers (2026-12-04, built, not yet benchmarked)
+
+Evidence from 34 dsh long-horizon runs: per run, mill build/test output 24 calls / 110K chars; Markdown read/grep 11.6 calls / 54K chars
+(decisions.md tail/grep/read about 3x per run); the old `mdDocument/findHeader/mdExcerpt` helpers were used 2 times. Lesson of improvements.md:
+docs do not change behaviour, the shortest listed path does. So the helpers are typed `Qr` rows, listed in `query-index.txt` (17 lines).
+
+Code: `.agents/skills/scala-repl/mdbuild.scala` (pure parsers and rows, one process boundary), wrappers in `repl-init.scala`, tests
+`tests/MdBuildTests.scala` (40 checks, fixtures `tests/fixtures/md` and `tests/fixtures/mill`: real Mill output of an ok run, one munit failure and
+three compile errors, plus a scalatest sample). All suites pass: MdBuildTests 40/40, QueryTests 44/44, DescribeTests 110/110, KnowledgeTests 29/29,
+approve-hook-tests 0 failed.
+
+| function | output | graph-explorer 8de661c: size vs raw |
+|---|---|---|
+| `mdOutline(path, maxLevel = 3, show = 30)` | heading tree: `## title  L12-40  1.2K` (level, line range, chars), header with lines/chars/sections | ARCHITECTURE.md: 245 chars vs 11.6K file; decisions.md first 8 of 94: 794 chars vs 128.8K |
+| `mdSection(path, heading or regex, show = 40, nested = false, width = 240)` | section body to the first nested heading; nested titles with ranges as a note; `path:from-to` header | "How a click becomes a change", 6 lines: 781 chars (full section 1.2K) |
+| `mdRecent(path, n = 3, lines = 2, level = 0)` | last n sections of an append-only log, file order, first lines | last 3 of decisions.md with 1 line each: 798 chars (tail -n 40 is about 3-5K) |
+| `mdFind(regex, pathPrefix, show = 30)` | `path:line in "Section title"  snippet`; hidden dirs skipped | "Mill" in decisions.md, 5 of 11: 917 chars |
+| `mdLinksTo(file)` | which .md files link to a file, `path:line in "Section" [label]` (inline and reference links, resolved relative to the source) | 162 chars |
+| `compile(module)` | `ui.common compile: ok (N warnings, 3s)` or errors `path:line: message`, deduplicated, "+N more" | ok 41 chars; 3 errors about 330 chars vs 1.1K raw |
+| `test(module, only = "")` | `passed/failed/ignored (total, suites, s)` + failed tests `path:line  Suite.test: first assertion line` | ui.common.test: 80 chars ok, about 220 with one failure, vs 10.0K / 8.0K raw |
+| `testsOf(module, names = false)` | suites with literal `test("...")` counts, no run (law suites flagged "generated"); run totals come from `test` | one line per suite |
+
+Build runner: `mill --no-daemon` only, one job at a time (a second key answers "busy"), every call returns within `waitSec` (default 50, max 55):
+"still running ... call again" means call the same function again, the job continues. The process timeout is 25 min; `cancelBuilds()` kills it.
+The full log stays in `.repl-session/build-last.log`; each start appends a line to `.repl-session/mill-invocations.log` (the runner metric counts it).
+Parsed: Mill's per-task prefix and ANSI colours are dropped; failure blocks are grouped per task id because parallel suites interleave; munit
+(`==> X Suite.test 0.05s Exception: path:line`, context lines, first message line), scalatest (`*** FAILED ***` + `(File.scala:N)`), totals from
+`Test run X finished: F failed, I ignored, T total` (passed = total - failed - ignored), Scala 3 and scalac/javac error layouts. A compile failure of the
+test module is reported as errors, not as "no tests"; output that parses to nothing prints the last lines and the log path.
+Verified on a real prepared copy of 8de661c: ui.common.test 164 tests (20 suites) pass; an edited assertion gives the `MarksSuite.scala:10` row; three injected
+compile errors give three rows; `only = "graphx.ui.common.MarksSuite"` runs one suite; `waitSec = 1` returns "still running" and the second call collects it; an unknown module prints the Mill error line.
+Caveat: `testsOf` is a static scan (ui.common: 106 literal calls, 164 run: law and Discipline suites generate tests), which the DOC question D7 is built to expose.
+
+### Question set DOC (`recon-DOC-8de661c.json`, ids D1-D8)
+
+5 Markdown (D1 decision entry by topic with heading and line; D2 the ## sections of ARCHITECTURE.md with lines; D3 the last three decisions;
+D4 the user-story file with a "Decision of the owner" dated 2026-11-15; D5 every Markdown file mentioning 001-drill-down-through-layers.md, 17 files) and 3
+build/test (D6 total and failed tests of ui.common.test: 164 / 0; D7 tests run by InstancesSuite, 22, a law suite with 4 literal tests, and its declaration line; D8 graph.common and
+graph.common.test compile). Questions were written before the helpers' output on this target was looked at.
+Gold: Markdown facts read straight from the files of a `git archive 8de661c` copy (`git show`, `grep -n '^## '`, `grep -rl`), build facts from real
+`mill --no-daemon ui.common.test`, `graph.common.compile`, `graph.common.test.compile` runs in that copy (details in the file's `derivedWith`).
+Scorers are generic and selected by the question's `kind`: `record` (every gold key must match; `path:line` values compare by path suffix and line; numbers/booleans
+accept numeric/"true" strings), `records` (ordered array of records) and `pathset` (precision and recall >= 0.9, the former Q8 scorer); the answer format comes from the question's `hint`.
+Offline check: `typed --arm D --set DOC --dry-run` and `--arm DM` both score 8/8 with fake gold (valid, 0 cost); a synthetic transcript checks the new metrics.
+
+### Runner changes
+
+- `typed --arm D|DM --set DOC`. D is now the baseline of this round: skill dir `~/.skill-backups/scala-repl-pre-mdbuild` (project skill as of before these helpers: old
+  index of 15 lines, old repl-init); DM = the same direct arm with the current skill and its new index (the `.json` line kept). Backups: `~/.skill-backups/scala-repl-{codex,claude}-mdbuild-pre`.
+- `Ceiling` 10.60 (+2.00 md/build). Ledger is not touched by dry runs.
+- New metrics per run (`typed.mdBuild`, columns `eval chars`, `md chars`, `build chars`, `mill runs` in `typed-report`): total REPL evaluation output chars; evaluation
+  output attributed per helper (`evalCharsByHelper`; an evaluation calling several helpers counts its whole output under each); md chars = output of evaluations that call md helpers +
+  Bash/Read/Grep results that touch `.md`; build chars = output of evaluations that call compile/test/testsOf/build or `sh("mill", ...)` + Bash results of `mill`; mill runs = Bash
+  `mill` calls + `mill-invocations.log` lines + `sh`/`build` evaluations naming mill.
+- Not run: no paid run. Next: `typed --arm D --set DOC` x3 and `--arm DM --set DOC` x3 (Haiku, about $0.006 each for D on sets A/B), one run at a time.
+
+### Round 7 benchmark: DOC set, D (old index) vs DM (md + build helpers) (2026-12-04)
+
+Haiku parent, no worker, one run at a time, work dir `.../scratchpad/bench/typed9`. Ledger after: $8.4615 of $10.60.
+
+| arm | costs | mean | scores | parent requests | eval output chars | missed |
+|---|---|---:|---|---|---|---|
+| D (old index) | 0.0186, 0.0120, 0.0113 | 0.0140 | 5, 5, 5 | 7-9 | 19-58K | D6, D7, D8 every run (build/test answers null) |
+| DM (new index) | 0.0055, 0.0090, 0.0072 | 0.0072 | 7, 8, 7 | 3-4 | 12-32K | D7 twice (static testsOf count 4 instead of 22 run) |
+
+- DM: -49% cost, +2.3 questions, half the requests, wall 31-44 s vs 52-125 s.
+- The score gain is all build/test: D never got a test count or compile status from the old build()/sh path. Both arms answered the
+  5 Markdown questions correctly in every run, so Markdown helpers change cost (fewer, smaller reads), not correctness, on this set.
+- D7 (law-generated tests: 22 run, 4 literal) is the expected trap for `testsOf`; the one run that ran `test(only = ...)` got it.

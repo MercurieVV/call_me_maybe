@@ -1,0 +1,152 @@
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by scala.runtime.LazyVals$ (file:/opt/homebrew/Cellar/mill/1.1.8/libexec/mill)
+WARNING: Please consider reporting this to the maintainers of class scala.runtime.LazyVals$
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+mill ui.common.test
+build.mill-68] compile compiling 6 Scala sources to out/mill-build/compile.dest/classes ...
+build.mill-68] done compiling
+0985] graph.arhitecture.compile
+0985] compiling 10 Scala sources to out/graph/arhitecture/compile.dest/classes ...
+0985] done compiling
+0998] domain.code.arhitecture.compile
+0998] compiling 3 Scala sources to out/domain/code/arhitecture/compile.dest/classes ...
+0997] visual.arhitecture.compile
+0997] compiling 3 Scala sources to out/visual/arhitecture/compile.dest/classes ...
+1000] graph.common.compile compiling 5 Scala sources to out/graph/common/compile.dest/classes ...
+0999] protocol.arhitecture.compile
+0999] compiling 4 Scala sources to out/protocol/arhitecture/compile.dest/classes ...
+0998] done compiling
+1005] domain.code.common.compile
+1005] compiling 2 Scala sources to out/domain/code/common/compile.dest/classes ...
+0997] done compiling
+1013] visual.common.compile
+1013] compiling 3 Scala sources to out/visual/common/compile.dest/classes ...
+0999] done compiling
+1012] ui.arhitecture.compile
+1012] compiling 10 Scala sources to out/ui/arhitecture/compile.dest/classes ...
+1018] client.arhitecture.compile
+1018] compiling 3 Scala sources to out/client/arhitecture/compile.dest/classes ...
+1000] done compiling
+1023] graph.common.test.compile
+1023] compiling 10 Scala sources to out/graph/common/test/compile.dest/classes ...
+1018] done compiling
+1005] done compiling
+1013] done compiling
+1034] visual.common.test.compile
+1034] compiling 4 Scala sources to out/visual/common/test/compile.dest/classes ...
+1035] client.common.compile
+1035] compiling 2 Scala sources to out/client/common/compile.dest/classes ...
+1035] done compiling
+1034] done compiling
+1012] done compiling
+1047] system.arhitecture.compile
+1047] compiling 5 Scala sources to out/system/arhitecture/compile.dest/classes ...
+1046] ui.common.compile compiling 14 Scala sources to out/ui/common/compile.dest/classes ...
+1023] done compiling
+1051] domain.code.common.test.compile
+1051] compiling 5 Scala sources to out/domain/code/common/test/compile.dest/classes ...
+1047] done compiling
+1051] done compiling
+1059] ui.arhitecture.test.compile
+1059] compiling 7 Scala sources to out/ui/arhitecture/test/compile.dest/classes ...
+1046] done compiling
+1064] system.common.compile
+1064] compiling 3 Scala sources to out/system/common/compile.dest/classes ...
+1064] done compiling
+1069] system.details.loop.compile
+1069] compiling 4 Scala sources to out/system/details/loop/compile.dest/classes ...
+1059] done compiling
+1069] done compiling
+1076] ui.details.graph.compile
+1076] compiling 3 Scala sources to out/ui/details/graph/compile.dest/classes ...
+1076] done compiling
+1081] ui.common.test.compile
+1081] compiling 21 Scala sources to out/ui/common/test/compile.dest/classes ...
+1081] [warn] ui/common/test/src/graphx/ui/common/FocusSuite.scala:172:65
+1081]         val withMembers = selected.filter(s => w.parent.exists((c, p) => p == s))
+1081]                                                                 ^
+1081] unused local definition
+1081] 
+1081] [warn] one warning found
+1081] done compiling
+1089-12] Running Test Class graphx.ui.common.DefaultUiLawsSuite
+1089-08] Running Test Class graphx.ui.common.InstancesSuite
+1089-05] Running Test Class graphx.ui.common.DescribeSuite
+1089-11] Running Test Class graphx.ui.common.InlineCanvasSuite
+1089-03] Running Test Class graphx.ui.common.SceneDiffSuite
+1089-01] Running Test Class graphx.ui.common.LayoutWrapSuite
+1089-13] Running Test Class graphx.ui.common.UiEventsSuite
+1089-00] Running Test Class graphx.ui.common.GroupCanvasSuite
+1089-10] Running Test Class graphx.ui.common.InterpreterLawsSuite
+1089-07] Running Test Class graphx.ui.common.FocusPolicySuite
+1089-09] Running Test Class graphx.ui.common.ValidatorSuite
+1089-06] Running Test Class graphx.ui.common.CodeCanvasSuite
+1089-02] Running Test Class graphx.ui.common.MarkCanvasSuite
+1089-04] Running Test Class graphx.ui.common.SceneGroupSuite
+1089-07] Test run [36mgraphx.ui.common.FocusPolicySuite[39m started
+1089-07] [32mgraphx.ui.common.FocusPolicySuite[39m: finished [90m0.034s[39m
+1089-07] Test run [36mgraphx.ui.common.FocusPolicySuite[39m finished: 0 failed, 0 ignored, 2 total [90m0.047s[39m
+1089-07] Running Test Class graphx.ui.common.DefaultUiSuite
+1089-05] Test run [36mgraphx.ui.common.DescribeSuite[39m started
+1089-05] [32mgraphx.ui.common.DescribeSuite[39m: finished [90m0.081s[39m
+1089-05] Test run [36mgraphx.ui.common.DescribeSuite[39m finished: 0 failed, 0 ignored, 3 total [90m0.1s[39m
+1089-05] Running Test Class graphx.ui.common.FocusSuite
+1089-13] Test run [36mgraphx.ui.common.UiEventsSuite[39m started
+1089-13] [32mgraphx.ui.common.UiEventsSuite[39m: finished [90m0.085s[39m
+1089-13] Test run [36mgraphx.ui.common.UiEventsSuite[39m finished: 0 failed, 0 ignored, 3 total [90m0.099s[39m
+1089-13] Running Test Class graphx.ui.common.GestureEventsSuite
+1089-00] Test run [36mgraphx.ui.common.GroupCanvasSuite[39m started
+1089-00] [32mgraphx.ui.common.GroupCanvasSuite[39m: finished [90m0.11s[39m
+1089-13] Test run [36mgraphx.ui.common.GestureEventsSuite[39m started
+1089-13] [32mgraphx.ui.common.GestureEventsSuite[39m: finished [90m0.011s[39m
+1089-13] Test run [36mgraphx.ui.common.GestureEventsSuite[39m finished: 0 failed, 0 ignored, 3 total [90m0.011s[39m
+1089-13] Running Test Class graphx.ui.common.LayoutCodeSuite
+1089-00] Test run [36mgraphx.ui.common.GroupCanvasSuite[39m finished: 0 failed, 0 ignored, 9 total [90m0.147s[39m
+1089-09] Test run [36mgraphx.ui.common.ValidatorSuite[39m started
+1089-09] [32mgraphx.ui.common.ValidatorSuite[39m: finished [90m0.126s[39m
+1089-00] Running Test Class graphx.ui.common.LayoutSuite
+1089-09] Test run [36mgraphx.ui.common.ValidatorSuite[39m finished: 0 failed, 0 ignored, 8 total [90m0.173s[39m
+1089-11] Test run [36mgraphx.ui.common.InlineCanvasSuite[39m started
+1089-11] [32mgraphx.ui.common.InlineCanvasSuite[39m: finished [90m0.188s[39m
+1089-11] Test run [36mgraphx.ui.common.InlineCanvasSuite[39m finished: 0 failed, 0 ignored, 5 total [90m0.202s[39m
+1089-09] Running Test Class graphx.ui.common.MarksSuite
+1089-09] Test run [36mgraphx.ui.common.MarksSuite[39m started
+1089-09] [32mgraphx.ui.common.MarksSuite[39m: finished [90m0.011s[39m
+1089-09] Test run [36mgraphx.ui.common.MarksSuite[39m finished: 0 failed, 0 ignored, 6 total [90m0.012s[39m
+1089-06] Test run [36mgraphx.ui.common.CodeCanvasSuite[39m started
+1089-06] [32mgraphx.ui.common.CodeCanvasSuite[39m: finished [90m0.183s[39m
+1089-06] Test run [36mgraphx.ui.common.CodeCanvasSuite[39m finished: 0 failed, 0 ignored, 4 total [90m0.212s[39m
+1089-07] Test run [36mgraphx.ui.common.DefaultUiSuite[39m started
+1089-07] [32mgraphx.ui.common.DefaultUiSuite[39m: finished [90m0.08s[39m
+1089-07] Test run [36mgraphx.ui.common.DefaultUiSuite[39m finished: 0 failed, 0 ignored, 3 total [90m0.08s[39m
+1089-01] Test run [36mgraphx.ui.common.LayoutWrapSuite[39m started
+1089-01] [32mgraphx.ui.common.LayoutWrapSuite[39m: finished [90m0.204s[39m
+1089-01] Test run [36mgraphx.ui.common.LayoutWrapSuite[39m finished: 0 failed, 0 ignored, 5 total [90m0.216s[39m
+1089-02] Test run [36mgraphx.ui.common.MarkCanvasSuite[39m started
+1089-02] [32mgraphx.ui.common.MarkCanvasSuite[39m: finished [90m0.187s[39m
+1089-13] Test run [36mgraphx.ui.common.LayoutCodeSuite[39m started
+1089-13] [32mgraphx.ui.common.LayoutCodeSuite[39m: finished [90m0.101s[39m
+1089-13] Test run [36mgraphx.ui.common.LayoutCodeSuite[39m finished: 0 failed, 0 ignored, 4 total [90m0.101s[39m
+1089-02] Test run [36mgraphx.ui.common.MarkCanvasSuite[39m finished: 0 failed, 0 ignored, 4 total [90m0.227s[39m
+1089-00] Test run [36mgraphx.ui.common.LayoutSuite[39m started
+1089-00] [32mgraphx.ui.common.LayoutSuite[39m: finished [90m0.102s[39m
+1089-00] Test run [36mgraphx.ui.common.LayoutSuite[39m finished: 0 failed, 0 ignored, 7 total [90m0.102s[39m
+1089-04] Test run [36mgraphx.ui.common.SceneGroupSuite[39m started
+1089-04] [32mgraphx.ui.common.SceneGroupSuite[39m: finished [90m0.227s[39m
+1089-04] Test run [36mgraphx.ui.common.SceneGroupSuite[39m finished: 0 failed, 0 ignored, 6 total [90m0.245s[39m
+1089-10] Test run [36mgraphx.ui.common.InterpreterLawsSuite[39m started
+1089-10] [32mgraphx.ui.common.InterpreterLawsSuite[39m: finished [90m0.111s[39m
+1089-10] Test run [36mgraphx.ui.common.InterpreterLawsSuite[39m finished: 0 failed, 0 ignored, 7 total [90m0.115s[39m
+1089-05] Test run [36mgraphx.ui.common.FocusSuite[39m started
+1089-05] [32mgraphx.ui.common.FocusSuite[39m: finished [90m0.309s[39m
+1089-05] Test run [36mgraphx.ui.common.FocusSuite[39m finished: 0 failed, 0 ignored, 19 total [90m0.31s[39m
+1089-03] Test run [36mgraphx.ui.common.SceneDiffSuite[39m started
+1089-03] [32mgraphx.ui.common.SceneDiffSuite[39m: finished [90m0.544s[39m
+1089-03] Test run [36mgraphx.ui.common.SceneDiffSuite[39m finished: 0 failed, 0 ignored, 4 total [90m0.552s[39m
+1089-08] Test run [36mgraphx.ui.common.InstancesSuite[39m started
+1089-08] [32mgraphx.ui.common.InstancesSuite[39m: finished [90m0.756s[39m
+1089-08] Test run [36mgraphx.ui.common.InstancesSuite[39m finished: 0 failed, 0 ignored, 22 total [90m0.773s[39m
+1089-12] Test run [36mgraphx.ui.common.DefaultUiLawsSuite[39m started
+1089-12] [32mgraphx.ui.common.DefaultUiLawsSuite[39m: finished [90m2.648s[39m
+1089-12] Test run [36mgraphx.ui.common.DefaultUiLawsSuite[39m finished: 0 failed, 0 ignored, 40 total [90m2.658s[39m
+1089/1089, SUCCESS] mill ui.common.test 23s

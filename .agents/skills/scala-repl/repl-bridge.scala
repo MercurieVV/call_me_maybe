@@ -241,6 +241,7 @@ object ReplBridge:
         skillDir(root).resolve("knowledge.scala").toString,
         skillDir(root).resolve("notes.scala").toString,
         skillDir(root).resolve("queries.scala").toString,
+        skillDir(root).resolve("mdbuild.scala").toString,
         "--repl-init-script-file",
         skillDir(root).resolve("repl-init.scala").toString
       )

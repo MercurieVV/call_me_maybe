@@ -1,0 +1,110 @@
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by scala.runtime.LazyVals$ (file:/opt/homebrew/Cellar/mill/1.1.8/libexec/mill)
+WARNING: Please consider reporting this to the maintainers of class scala.runtime.LazyVals$
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+mill ui.common.test
+1082] ui.common.test.compile
+1082] compiling 1 Scala source to out/ui/common/test/compile.dest/classes ...
+1082] done compiling
+1089-09] Running Test Class graphx.ui.common.GroupCanvasSuite
+1089-11] Running Test Class graphx.ui.common.LayoutWrapSuite
+1089-08] Running Test Class graphx.ui.common.DefaultUiLawsSuite
+1089-04] Running Test Class graphx.ui.common.CodeCanvasSuite
+1089-02] Running Test Class graphx.ui.common.InstancesSuite
+1089-00] Running Test Class graphx.ui.common.InlineCanvasSuite
+1089-13] Running Test Class graphx.ui.common.SceneDiffSuite
+1089-03] Running Test Class graphx.ui.common.MarkCanvasSuite
+1089-10] Running Test Class graphx.ui.common.InterpreterLawsSuite
+1089-01] Running Test Class graphx.ui.common.FocusPolicySuite
+1089-12] Running Test Class graphx.ui.common.UiEventsSuite
+1089-07] Running Test Class graphx.ui.common.ValidatorSuite
+1089-05] Running Test Class graphx.ui.common.DescribeSuite
+1089-06] Running Test Class graphx.ui.common.SceneGroupSuite
+1089-01] Test run [36mgraphx.ui.common.FocusPolicySuite[39m started
+1089-09] Test run [36mgraphx.ui.common.GroupCanvasSuite[39m started
+1089-01] [32mgraphx.ui.common.FocusPolicySuite[39m: finished [90m0.051s[39m
+1089-09] [32mgraphx.ui.common.GroupCanvasSuite[39m: finished [90m0.111s[39m
+1089-09] Test run [36mgraphx.ui.common.GroupCanvasSuite[39m finished: 0 failed, 0 ignored, 9 total [90m0.121s[39m
+1089-01] Test run [36mgraphx.ui.common.FocusPolicySuite[39m finished: 0 failed, 0 ignored, 2 total [90m0.062s[39m
+1089-12] Test run [36mgraphx.ui.common.UiEventsSuite[39m started
+1089-12] [32mgraphx.ui.common.UiEventsSuite[39m: finished [90m0.061s[39m
+1089-05] Test run [36mgraphx.ui.common.DescribeSuite[39m started
+1089-05] [32mgraphx.ui.common.DescribeSuite[39m: finished [90m0.051s[39m
+1089-01] Running Test Class graphx.ui.common.DefaultUiSuite
+1089-05] Test run [36mgraphx.ui.common.DescribeSuite[39m finished: 0 failed, 0 ignored, 3 total [90m0.062s[39m
+1089-09] Running Test Class graphx.ui.common.FocusSuite
+1089-12] Test run [36mgraphx.ui.common.UiEventsSuite[39m finished: 0 failed, 0 ignored, 3 total [90m0.08s[39m
+1089-05] Running Test Class graphx.ui.common.GestureEventsSuite
+1089-05] Test run [36mgraphx.ui.common.GestureEventsSuite[39m started
+1089-05] [32mgraphx.ui.common.GestureEventsSuite[39m: finished [90m0.006s[39m
+1089-05] Running Test Class graphx.ui.common.LayoutSuite
+1089-05] Test run [36mgraphx.ui.common.GestureEventsSuite[39m finished: 0 failed, 0 ignored, 3 total [90m0.006s[39m
+1089-12] Running Test Class graphx.ui.common.LayoutCodeSuite
+1089-00] Test run [36mgraphx.ui.common.InlineCanvasSuite[39m started
+1089-00] [32mgraphx.ui.common.InlineCanvasSuite[39m: finished [90m0.161s[39m
+1089-00] Test run [36mgraphx.ui.common.InlineCanvasSuite[39m finished: 0 failed, 0 ignored, 5 total [90m0.174s[39m
+1089-04] Test run [36mgraphx.ui.common.CodeCanvasSuite[39m started
+1089-04] [32mgraphx.ui.common.CodeCanvasSuite[39m: finished [90m0.151s[39m
+1089-00] Running Test Class graphx.ui.common.MarksSuite
+1089-11] Test run [36mgraphx.ui.common.LayoutWrapSuite[39m started
+1089-11] [32mgraphx.ui.common.LayoutWrapSuite[39m: finished [90m0.156s[39m
+1089-11] Test run [36mgraphx.ui.common.LayoutWrapSuite[39m finished: 0 failed, 0 ignored, 5 total [90m0.177s[39m
+1089-04] Test run [36mgraphx.ui.common.CodeCanvasSuite[39m finished: 0 failed, 0 ignored, 4 total [90m0.185s[39m
+1089-03] Test run [36mgraphx.ui.common.MarkCanvasSuite[39m started
+1089-03] [32mgraphx.ui.common.MarkCanvasSuite[39m: finished [90m0.176s[39m
+1089-03] Test run [36mgraphx.ui.common.MarkCanvasSuite[39m finished: 0 failed, 0 ignored, 4 total [90m0.203s[39m
+1089-07] Test run [36mgraphx.ui.common.ValidatorSuite[39m started
+1089-07] [32mgraphx.ui.common.ValidatorSuite[39m: finished [90m0.129s[39m
+1089-12] Test run [36mgraphx.ui.common.LayoutCodeSuite[39m started
+1089-12] [32mgraphx.ui.common.LayoutCodeSuite[39m: finished [90m0.101s[39m
+1089-12] Test run [36mgraphx.ui.common.LayoutCodeSuite[39m finished: 0 failed, 0 ignored, 4 total [90m0.101s[39m
+1089-07] Test run [36mgraphx.ui.common.ValidatorSuite[39m finished: 0 failed, 0 ignored, 8 total [90m0.189s[39m
+1089-01] Test run [36mgraphx.ui.common.DefaultUiSuite[39m started
+1089-01] [32mgraphx.ui.common.DefaultUiSuite[39m: finished [90m0.097s[39m
+1089-01] Test run [36mgraphx.ui.common.DefaultUiSuite[39m finished: 0 failed, 0 ignored, 3 total [90m0.097s[39m
+1089-05] Test run [36mgraphx.ui.common.LayoutSuite[39m started
+1089-05] [32mgraphx.ui.common.LayoutSuite[39m: finished [90m0.121s[39m
+1089-05] Test run [36mgraphx.ui.common.LayoutSuite[39m finished: 0 failed, 0 ignored, 7 total [90m0.122s[39m
+1089-00] Test run [36mgraphx.ui.common.MarksSuite[39m started
+1089-00] [91m==> X graphx.ui.common.MarksSuite[39m.[91madding to nothing gives the range[39m [90m0.059s[39m munit.ComparisonFailException: ui/common/test/src/graphx/ui/common/MarksSuite.scala:10
+1089-00] 9:   test("adding to nothing gives the range") {
+1089-00] [7m10:    assertEquals(Marks.add(Set.empty, s(2, 5)), Set(s(2, 6)))[27m
+1089-00] 11:  }
+1089-00] values are not the same
+1089-00] [1m=> Obtained[0m
+1089-00] Set(
+1089-00]   Span(
+1089-00]     from = 2,
+1089-00]     until = 5
+1089-00]   )
+1089-00] )
+1089-00] [1m=> Diff[0m ([91m- expected[39m, [92m+ obtained[39m)
+1089-00]      from = 2,
+1089-00] [91m-    until = 6[39m
+1089-00] [92m+    until = 5[39m
+1089-00]    )
+1089-00] [90m    at munit.FunSuite.assertEquals(FunSuite.scala[39m:[90m12)[39m
+1089-00] [1m    at graphx.ui.common.MarksSuite.$init$$$anonfun$1(MarksSuite.scala[0m:[1m10)[0m
+1089-00] [32mgraphx.ui.common.MarksSuite[39m: finished [90m0.071s[39m
+1089-00] Test run [36mgraphx.ui.common.MarksSuite[39m finished: [91m1 failed[39m, 0 ignored, 6 total [90m0.071s[39m
+1089-06] Test run [36mgraphx.ui.common.SceneGroupSuite[39m started
+1089-06] [32mgraphx.ui.common.SceneGroupSuite[39m: finished [90m0.223s[39m
+1089-06] Test run [36mgraphx.ui.common.SceneGroupSuite[39m finished: 0 failed, 0 ignored, 6 total [90m0.234s[39m
+1089-09] Test run [36mgraphx.ui.common.FocusSuite[39m started
+1089-09] [32mgraphx.ui.common.FocusSuite[39m: finished [90m0.287s[39m
+1089-09] Test run [36mgraphx.ui.common.FocusSuite[39m finished: 0 failed, 0 ignored, 19 total [90m0.287s[39m
+1089-10] Test run [36mgraphx.ui.common.InterpreterLawsSuite[39m started
+1089-10] [32mgraphx.ui.common.InterpreterLawsSuite[39m: finished [90m0.157s[39m
+1089-10] Test run [36mgraphx.ui.common.InterpreterLawsSuite[39m finished: 0 failed, 0 ignored, 7 total [90m0.163s[39m
+1089-13] Test run [36mgraphx.ui.common.SceneDiffSuite[39m started
+1089-13] [32mgraphx.ui.common.SceneDiffSuite[39m: finished [90m0.528s[39m
+1089-13] Test run [36mgraphx.ui.common.SceneDiffSuite[39m finished: 0 failed, 0 ignored, 4 total [90m0.532s[39m
+1089-02] Test run [36mgraphx.ui.common.InstancesSuite[39m started
+1089-02] [32mgraphx.ui.common.InstancesSuite[39m: finished [90m0.72s[39m
+1089-02] Test run [36mgraphx.ui.common.InstancesSuite[39m finished: 0 failed, 0 ignored, 22 total [90m0.726s[39m
+1089-08] Test run [36mgraphx.ui.common.DefaultUiLawsSuite[39m started
+1089-08] [32mgraphx.ui.common.DefaultUiLawsSuite[39m: finished [90m2.323s[39m
+1089-08] Test run [36mgraphx.ui.common.DefaultUiLawsSuite[39m finished: 0 failed, 0 ignored, 40 total [90m2.337s[39m
+1089/1089, 1 FAILED] mill ui.common.test 6s
+1089] [error] ui.common.test.testForked 1 tests failed: 
+  graphx.ui.common.MarksSuite.adding to nothing gives the range graphx.ui.common.MarksSuite.adding to nothing gives the range

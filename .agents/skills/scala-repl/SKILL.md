@@ -257,6 +257,8 @@ short line per item with a repo-relative `path:line`, never source text, and a "
 one returns a one-line candidate list. Results are `Qr[A]` (an immutable Seq): `.main`, `.test`, `.byModule`, `.map`, `.size`.
 Several queries fit one evaluation. `r.json` prints the rows as one compact JSON array (`at` = "path:line"; `r.all.json` for every row). Every evaluation is saved as `.repl-session/<session>.evals/<n>.scala` (n = `eval` in the stderr footer): cite `eval #n`, do not re-paste code.
 
+Markdown and builds have typed rows too (`help mdbuild`): `mdOutline`, `mdSection`, `mdRecent`, `mdFind`, `mdLinksTo` replace cat/grep/tail on `.md` files, and `compile(module)`, `test(module, only)`, `testsOf(module)` replace raw `mill` output (counts, `path:line` errors, failed tests with the first assertion line; background, never blocks, "still running" = call again).
+
 **Routing.** Typed queries first: if the question maps onto the typed queries (query-index.txt: members, enumCases, fields, callersOf, callPath, refCounts, testsReferencing, subtypes, supertypes, whereIs), run them yourself with scala_repl_add in 1-3 evaluations; no worker. Round 4 (Haiku, 8 questions): parent-direct -53% cost vs worker, 8/8; worker with preloaded index -15%. Delegate to the investigator for open-ended searches, many-step exploration, or output that would be large. The worker gets the index preloaded and skips status/help.
 
 `scala_repl_add help` prints a short index; `help <topic>` (queries, describe, text, markdown,

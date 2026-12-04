@@ -9,6 +9,8 @@ testsReferencing(names: Seq[String] | name: String, more: String*)   test files 
 subtypes(name: String, transitive: Boolean = true, show: Int = 30)   implementers; subtypes("Plugin")
 supertypes(name: String, show: Int = 30)   parents; supertypes("MarksSuite")
 whereIs(name: String, show: Int = 30)   every definition of a name with its site; whereIs("add")
+Markdown (instead of cat/grep/tail on .md): mdOutline("docs/decisions.md") heading tree with line range and size; mdSection(path, "heading or regex", show = 40) one section; mdRecent(path, n = 3) last n sections of a log; mdFind(regex, pathPrefix = "docs/") path:line in "Section"; mdLinksTo("docs/x.md") who links to it
+Build and tests (instead of raw mill output, never blocks, "still running" = call again): compile("ui.common") ok or path:line: message; test("ui.common", only = "MarksSuite") passed/failed counts and failed tests as path:line Suite.test: assertion line; testsOf("ui.common") suites and test counts without running
 Rows as JSON: r.json (also r.main.json, r.all.json) prints one compact array of the row objects (at = "path:line") plus any "+N more" footer; use it when a program reads the rows next.
 Names: short name, Owner.member, qualified, or full SemanticDB symbol; an ambiguous name prints the candidates, pass the qualified one.
 Several queries in one eval: println(members("Marks")); println(callersOf("Marks.add").test.size)
