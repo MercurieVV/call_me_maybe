@@ -284,3 +284,26 @@ refused by the gate). Reference: round 10 ED-new $0.29/0.69/0.66, hidden 6/8/8; 
   still needed for cost.
 - ED-compact: invalid as a test of compaction. The tool instructions lived in the prompt suffix, and compaction summarised them away;
   instructions must survive compaction (`--append-system-prompt` or a project CLAUDE.md), then rerun.
+
+## Round 12: compaction with instructions in the system prompt (2026-12-05)
+
+Tool instructions moved to `--append-system-prompt` (probe: an appended rule survives two auto-compactions). ED-compact = one
+session, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=9 (~88K); ED-split-compact = one session per task + the same compaction. Haiku, cap $0.80.
+Work dir `.../scratchpad/bench/ed123d`. Ceiling 18.00; ledger after: $16.0430.
+
+| arm | costs | mean | hidden passed (of 8) | requests | peak context | req > 100K | compactions | .scala Read chars | wall s |
+|---|---|---:|---|---|---|---|---|---|---|
+| ED-old (r10) | 0.767, 0.675, 0.737 | 0.726 | 7, 7, 7 | 81-99 | 198-211K | 49-56 | 0 | 45-71K | 479-622 |
+| ED-new (r10) | 0.289, 0.694, 0.660 | 0.548 | 6, 8, 8 | 51-82 | 141-196K | 21-51 | 0 | 28-55K | 500-750 |
+| ED-split (r11) | 0.248, 0.687, 0.576 | 0.503 | 8, 8, 8 | 75-111 | 119-146K | 13-57 | 0 | 78-130K | 693-1138 |
+| ED-compact | 0.077, 0.184, 0.184 | 0.148 | 4, 6, 8 | 43-115 | 84-87K | 0 | 1-4 | 38-116K | 385-882 |
+| **ED-split-compact** | 0.247, 0.263, 0.272 | **0.261** | 8, 8, 6 | 127-160 | 87-88K | 0 | 4-5 | 132-285K | 1231-1321 |
+
+- Compaction keeps every request under 100K: no long-context premium. ED-split-compact: -52% vs ED-new, -64% vs ED-old, hidden 7.3/8
+  (same as ED-new, above ED-old). Cost now varies little between runs ($0.25-0.27).
+- ED-compact (single session) is cheapest but loses work: run 1 stopped after Task 2 (Task 3 not started), run 2 missed two
+  commands; only run 3 passed all. The task list itself is compacted away. One session per task avoids that: each session starts
+  with its task text.
+- Price of compaction: more requests (127-160 vs 51-99) and re-reading. After each compaction the model reads the files again:
+  .scala Read output 132-285K chars vs 28-71K without compaction. Wall time about doubles. Next lever: make the re-read cheap
+  (an editTarget/brief helper, or the handoff carrying file:line anchors) so compaction costs fewer requests.

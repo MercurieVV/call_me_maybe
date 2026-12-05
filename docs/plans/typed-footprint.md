@@ -1,6 +1,6 @@
 # Plan: typed, answer-shaped queries to cut worker cost and context
 
-Status: measured 2026-12-04, see `docs/benchmark/typed-footprint-results.md`: typed queries cut worker cost ~50% at equal score; steering and effort low add little.
+Status: measured 2026-12-04/05, see `docs/benchmark/typed-footprint-results.md`. Recon: parent-direct typed queries ~$0.006/run (-80%). Long edits: one session per task + compaction at ~88K + tool rules in the system prompt, $0.26 vs $0.73 (round 12).
 
 ## Evidence (43 recon runs, p4 + pw)
 

@@ -22,7 +22,7 @@ val TargetRepo = os.Path(sys.env.getOrElse("BENCH_TARGET", "/Users/viktorskalini
 val StartCommit = "8de661c"
 val ImplCommit = "e864d70"
 val PlanPath = "docs/superpowers/plans/2026-11-16-source-changes.md"
-val Ceiling = 15.50 // 5.50 + 0.60 describe/hints phase 4 + 1.20 persistent-worker phase 4 (raised 2026-12-04) + 1.30 typed-footprint 2026-12-04 + 2.00 md/build 2026-12-04 + 2.70 task123 rerun 2026-12-05 + 2.20 split/compact 2026-12-05
+val Ceiling = 18.00 // 5.50 + 0.60 describe/hints phase 4 + 1.20 persistent-worker phase 4 (raised 2026-12-04) + 1.30 typed-footprint 2026-12-04 + 2.00 md/build 2026-12-04 + 2.70 task123 rerun 2026-12-05 + 2.20 split/compact 2026-12-05 + 2.50 compaction rerun 2026-12-05
 val QuotaLimit = 0.85
 val BenchDir = ProjectRoot / "docs" / "benchmark" / "tiered-agent"
 val LedgerFile = BenchDir / "ledger.jsonl"
@@ -72,6 +72,8 @@ val EdNew = "ED-new"
 // ED-split: ED-new with one fresh session per plan task (handoff file between them); ED-compact: ED-new with Claude Code auto-compaction forced to fire near 90K tokens
 val EdSplit = "ED-split"
 val EdCompact = "ED-compact"
+// ED-split-compact: ED-split with auto-compaction forced in every session; ED-compact and ED-split-compact carry the tool instructions in --append-system-prompt (a compaction summarises the conversation, not the system prompt)
+val EdSplitCompact = "ED-split-compact"
 // CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is a percentage of (window - output reserve): Haiku reports a 1,000,000 window, so 9 puts the threshold near 88K tokens (probe 2026-12-05: compact_boundary at pre_tokens 99,874 after a 14K tool result on top of an 85.7K prompt)
 val CompactPct = "9"
 // the handoff the model writes at the end of a task (split arm); the runner reads it, archives it in the run dir and removes it so the next session can Write it without a prior Read
@@ -91,8 +93,9 @@ final case class Cfg(arm: Arm, phase: Phase, rep: Int, work: os.Path, capUsd: Do
   def edit: Boolean = variant == EdOld || variant == EdNew || split || autoCompact
   def edNew: Boolean = variant == EdNew || split || autoCompact
   // ED-split: one session per plan task; ED-compact: one session, auto-compaction forced near 90K
-  def split: Boolean = variant == EdSplit
-  def autoCompact: Boolean = variant == EdCompact
+  def split: Boolean = variant == EdSplit || variant == EdSplitCompact
+  def autoCompact: Boolean = variant == EdCompact || variant == EdSplitCompact
+  def sysInstr: Boolean = autoCompact // tool instructions go to --append-system-prompt instead of the user prompt
   def noWorker: Boolean = direct || mcpOnly || edit
 // kind: generic scorer for sets whose ids have no dedicated scorer (record | records | pathset); hint: the answer format shown in the prompt
 final case class Question(id: String, text: String, gold: ujson.Value, alt: Option[ujson.Value] = None, kind: String = "", hint: String = "")
@@ -181,10 +184,12 @@ def task123Prompt(plan: String): String =
 
 // ED-split: the session for plan task n of 1..3 (a fresh session each): plan header + that task's section + the previous session's handoff; tasks 1 and 2 end by writing the handoff file
 val SplitTasks = Vector(1, 2, 3)
-def task123SplitPrompt(plan: String, n: Int, repo: os.Path, handoff: Option[String]): String =
+def splitWriteRule(n: Int, repo: os.Path): String =
+  if n < SplitTasks.last then s"\n\nWhen Task $n is done, write a handoff of at most 15 lines to ${repo / HandoffRel} with the Write tool: what is done, changed files, open issues, useful REPL bindings and helpers you saved (saveHelper and note may also be used). A later session reads it. Then stop." else ""
+def task123SplitPrompt(plan: String, n: Int, repo: os.Path, handoff: Option[String], inSystem: Boolean = false): String =
   val (h, _) = planParts(plan)
   val prev = handoff.fold("")(t => s"\n\nHandoff from the previous session (the earlier tasks are done in the repository; the Scala REPL session is still running, with what that session saved):\n$t")
-  val write = if n < SplitTasks.last then s"\n\nWhen Task $n is done, write a handoff of at most 15 lines to ${repo / HandoffRel} with the Write tool: what is done, changed files, open issues, useful REPL bindings and helpers you saved (saveHelper and note may also be used). A later session reads it. Then stop." else ""
+  val write = if inSystem then "" else splitWriteRule(n, repo) // ED-split-compact: the rule is in the system prompt
   s"Implement Task $n of the plan below. The plan was written before the code; follow it. Do not commit. This is one session of a series: earlier sessions did the earlier tasks, later ones do the later tasks.\n\n$h\n\n${planTasks(plan, n, n)}$prev$write"
 
 val FreshWorker = " Spawn a NEW investigator subagent for each question (or small group of related questions); never reuse or message an earlier one. Put a short digest of the facts already established (names, symbols, file:line) in each new investigator's prompt. The REPL session stays warm across investigators, so a new investigator may reuse values published earlier; tell it so."
@@ -410,11 +415,12 @@ def agentsJson(workerBase: String, repo: os.Path, skillDir: os.Path, effort: Opt
     effort.map(e => "effort" -> (ujson.Str(e): ujson.Value)).toVector // typed-footprint H4: the agent definition's reasoning effort (probe: max raised worker output 4.5x)
   ujson.write(obj("investigator" -> ujson.Obj.from(fields)))
 
-def claudeArgs(cfg: Cfg, prompt: String, mcpFile: os.Path, agents: Option[String], resumeId: Option[String], budget: Double): Vector[String] =
+def claudeArgs(cfg: Cfg, prompt: String, mcpFile: os.Path, agents: Option[String], resumeId: Option[String], budget: Double, system: Option[String] = None): Vector[String] =
   Vector("claude", "-p", prompt, "--model", cfg.model, "--effort", "medium", "--setting-sources", "project", "--strict-mcp-config",
     "--mcp-config", mcpFile.toString, "--output-format", "stream-json", "--verbose", "--max-budget-usd", f"$budget%.4f") ++
     ("--disallowedTools" +: disallowed(cfg.arm, cfg.phase, cfg.noWorker)) ++
     ("--allowedTools" +: allowed(cfg.arm, cfg.phase, cfg.skillDir, cfg.noWorker)) ++
+    system.toVector.flatMap(x => Vector("--append-system-prompt", x)) ++
     agents.toVector.flatMap(a => Vector("--agents", a)) ++
     resumeId.toVector.flatMap(id => Vector("--resume", id))
 
@@ -1189,7 +1195,9 @@ def launchSplit(cfg: Cfg, qs: Vector[Question], plan: String, suffix: String, mc
           Right(st)
         else
           val tag = s"-$n"
-          val args = claudeArgs(cfg, task123SplitPrompt(plan, n, repo, st.handoff) + suffix, mcpFile, None, None, remaining)
+          val args =
+            if cfg.sysInstr then claudeArgs(cfg, task123SplitPrompt(plan, n, repo, st.handoff, inSystem = true), mcpFile, None, None, remaining, Some((suffix + splitWriteRule(n, repo)).trim))
+            else claudeArgs(cfg, task123SplitPrompt(plan, n, repo, st.handoff) + suffix, mcpFile, None, None, remaining)
           for
             _ <- attempt("write command")(os.write.over(runDir / s"command$tag.txt", envPrefixOf(cfg) + args.map(shQuote).mkString(" \\\n  ") + "\n"))
             ran <- launch(cfg, qs, args, env, repo, runDir, tag, stop = false)
@@ -1239,7 +1247,8 @@ def runOne(cfg: Cfg): R[(os.Path, ujson.Value)] =
     prepared <- resume.fold(exportAndPrepare(runDir))((repo, _) => Right((repo, 0.0)))
     (repo, prepSeconds) = prepared
     suffix = if cfg.arm.chain then chainSuffix(cfg, index) else if cfg.mcpOnly then McpOnlySuffix else armSuffix(cfg.arm, cfg.phase)
-    prompt = (if cfg.split then task123SplitPrompt(plan, SplitTasks.head, repo, None) else taskPrompt(cfg.phase, plan, qs)) + suffix // ED-split: this is session 1; launchSplit builds the others
+    system = if cfg.sysInstr then Some(suffix.trim) else None // ED-compact: the whole suffix; ED-split-compact: launchSplit builds the per-session system prompt
+    prompt = (if cfg.split then task123SplitPrompt(plan, SplitTasks.head, repo, None, cfg.sysInstr) else taskPrompt(cfg.phase, plan, qs)) + (if cfg.sysInstr then "" else suffix) // ED-split: this is session 1; launchSplit builds the others
     mcpFile = runDir / "mcp.json"
     _ <- attempt("write mcp.json")(os.write.over(mcpFile, ujson.write(mcpConfig(cfg.arm, repo), indent = 2)))
     agents <- if cfg.arm.worker && !cfg.noWorker then
@@ -1251,7 +1260,7 @@ def runOne(cfg: Cfg): R[(os.Path, ujson.Value)] =
     else Right(None)
     _ <- writeHook(cfg, repo, runDir)
     prevCost = if cfg.arm.chain then cfg.resumeFrom.flatMap(rf => Try(os.read(rf / "stream.jsonl")).toOption).flatMap(t => resultEvent(streamEvents(t))).flatMap(_.getNum("total_cost_usd")).getOrElse(0.0) else 0.0
-    args = claudeArgs(cfg, prompt, mcpFile, agents, resume.map(_._2), cfg.capUsd + prevCost)
+    args = claudeArgs(cfg, prompt, mcpFile, agents, resume.map(_._2), cfg.capUsd + prevCost, if cfg.split then None else system)
     childEnv = (sys.env - CodeModeVar) ++ (if cfg.arm.worker then replEnv(repo) else Map.empty) ++ (if cfg.arm == Arm.B1 then Map(CodeModeVar -> "1") else Map.empty) ++ (if cfg.autoCompact then Map(CompactEnvVar -> CompactPct) else Map.empty)
     (env, removedEnv, removedPath) = cleanEnv(childEnv)
     envPrefix = envPrefixOf(cfg)
@@ -1454,9 +1463,10 @@ def typedFlags(arm: String): R[Map[String, String]] = arm match
   case EdOld => Right(Map("skill-dir" -> BaselineSkill)) // task1 editing arm: old skill, parent edits and verifies with Bash mill (Cfg.edit)
   case EdNew => Right(Map.empty) // task1 editing arm: current skill and index, Bash mill refused by the hook, verification through compile/test (Cfg.edNew)
   case EdSplit => Right(Map.empty) // task123 editing arm: ED-new, one fresh session per plan task, handoff file between them (Cfg.split)
+  case EdSplitCompact => Right(Map.empty) // task123 editing arm: ED-split with CLAUDE_AUTOCOMPACT_PCT_OVERRIDE in every session, tool instructions in --append-system-prompt (Cfg.split, Cfg.autoCompact)
   case EdCompact => Right(Map.empty) // task123 editing arm: ED-new, auto-compaction forced near 90K tokens by CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (Cfg.autoCompact)
   case "QJ" => Right(Map.empty) // QI + compact hand-back (code as eval references) + the .json line (Cfg.compact)
-  case other => Left(s"unknown typed arm $other (base|Q|QS|QSE|D|DM|QI|DJ|QJ|M|ED-old|ED-new|ED-split|ED-compact)")
+  case other => Left(s"unknown typed arm $other (base|Q|QS|QSE|D|DM|QI|DJ|QJ|M|ED-old|ED-new|ED-split|ED-compact|ED-split-compact)")
 
 def typedBrief(sc: ujson.Value): String =
   sc.get("typed").fold("") { t =>
@@ -1472,7 +1482,7 @@ val EdCapUsd = "0.40"
 // so the cap of 0.20 is ~2x that (below the 0.30 maximum). A run stopped by the cap is a failed run, not a cheaper one: raise it only after a first run shows its real cost. runOne refuses a run when spent + cap > Ceiling.
 // ED-split gets the remainder of this cap per session (launchSplit), so the whole run stays within it. 0.80: round 9 showed a smaller visible budget makes the model stop early
 val EdCapUsd123 = "0.80"
-def isEdArm(arm: String): Boolean = arm == EdOld || arm == EdNew || arm == EdSplit || arm == EdCompact
+def isEdArm(arm: String): Boolean = arm == EdOld || arm == EdNew || arm == EdSplit || arm == EdCompact || arm == EdSplitCompact
 
 def edBrief(sc: ujson.Value): String =
   val t = sc.get("typed").getOrElse(obj())
@@ -1490,8 +1500,8 @@ def cmdTyped(f: Map[String, String]): R[String] =
   for
     arm <- need(f, "arm")
     vf <- typedFlags(arm)
-    phase = f.getOrElse("phase", if arm == EdSplit || arm == EdCompact then "task123" else if isEdArm(arm) then "task1" else "recon")
-    _ <- if (arm == EdSplit || arm == EdCompact) && phase != "task123" then Left(s"arm $arm runs only --phase task123")
+    phase = f.getOrElse("phase", if arm == EdSplit || arm == EdCompact || arm == EdSplitCompact then "task123" else if isEdArm(arm) then "task1" else "recon")
+    _ <- if (arm == EdSplit || arm == EdCompact || arm == EdSplitCompact) && phase != "task123" then Left(s"arm $arm runs only --phase task123")
       else if isEdArm(arm) && phase != "task1" && phase != "task123" then Left(s"arm $arm runs only --phase task1|task123")
       else if !isEdArm(arm) && phase != "recon" then Left(s"arm $arm runs only --phase recon (task1|task123 are for ED-old|ED-new)") else Right(())
     flags = f ++ vf ++ Map("arm" -> (if arm == "M" then "B0" else "F"), "phase" -> phase, "variant" -> arm) ++ Map("model" -> f.getOrElse("model", "haiku"), "cap-usd" -> f.getOrElse("cap-usd", if phase == "task123" then EdCapUsd123 else if isEdArm(arm) then EdCapUsd else "0.12"))

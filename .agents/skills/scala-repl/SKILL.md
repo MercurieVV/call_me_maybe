@@ -405,3 +405,17 @@ index, and stop the bridge when done.
 
 For one-off sessions, use the REPL command above; piped stdin may be unreliable
 with JLine.
+
+## Long editing sessions (Claude Code)
+
+Cost of a long edit is mostly the context, not tool output: Haiku bills every request over 100K prompt tokens at the long-context
+rate, ~2/3 of a tasks-1-3 run. Measured setup (graph-explorer plan Tasks 1-3, Haiku, 3 runs, `typed-footprint-results.md` round 12):
+$0.26/run vs $0.55 (one session) and $0.73 (old skill), hidden tests equal or better.
+
+- One fresh session per plan task; at the end of each, write a handoff of at most 15 lines (done, changed files, open issues,
+  saved helpers) and start the next task from it. The REPL session stays running across them.
+- Compact before 100K: `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` as a percentage of the reported context window (9 for a 1M window ≈ 88K).
+- Put tool rules (REPL call form, query index, verification through `compile`/`test`) in `--append-system-prompt` or CLAUDE.md,
+  never only in the task prompt: compaction summarises the prompt and drops them.
+- Verify with `compile`/`test`, not raw `mill`: compact verdicts, half the verification runs.
+- Expect re-reads after each compaction (more requests, about double the wall time); prefer `brief`/`bodyOf` slices over whole files.
