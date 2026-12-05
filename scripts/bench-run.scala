@@ -22,7 +22,7 @@ val TargetRepo = os.Path(sys.env.getOrElse("BENCH_TARGET", "/Users/viktorskalini
 val StartCommit = "8de661c"
 val ImplCommit = "e864d70"
 val PlanPath = "docs/superpowers/plans/2026-11-16-source-changes.md"
-val Ceiling = 13.30 // 5.50 + 0.60 describe/hints phase 4 + 1.20 persistent-worker phase 4 (raised 2026-12-04) + 1.30 typed-footprint 2026-12-04 + 2.00 md/build 2026-12-04 + 2.70 task123 rerun 2026-12-05
+val Ceiling = 15.50 // 5.50 + 0.60 describe/hints phase 4 + 1.20 persistent-worker phase 4 (raised 2026-12-04) + 1.30 typed-footprint 2026-12-04 + 2.00 md/build 2026-12-04 + 2.70 task123 rerun 2026-12-05 + 2.20 split/compact 2026-12-05
 val QuotaLimit = 0.85
 val BenchDir = ProjectRoot / "docs" / "benchmark" / "tiered-agent"
 val LedgerFile = BenchDir / "ledger.jsonl"
@@ -69,20 +69,30 @@ enum Phase(val tag: String):
 
 val EdOld = "ED-old"
 val EdNew = "ED-new"
+// ED-split: ED-new with one fresh session per plan task (handoff file between them); ED-compact: ED-new with Claude Code auto-compaction forced to fire near 90K tokens
+val EdSplit = "ED-split"
+val EdCompact = "ED-compact"
+// CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is a percentage of (window - output reserve): Haiku reports a 1,000,000 window, so 9 puts the threshold near 88K tokens (probe 2026-12-05: compact_boundary at pre_tokens 99,874 after a 14K tool result on top of an 85.7K prompt)
+val CompactPct = "9"
+// the handoff the model writes at the end of a task (split arm); the runner reads it, archives it in the run dir and removes it so the next session can Write it without a prior Read
+val HandoffRel = os.RelPath(".repl-session/handoff.md")
 final case class Cfg(arm: Arm, phase: Phase, rep: Int, work: os.Path, capUsd: Double, model: String, dryRun: Boolean, resumeFrom: Option[os.Path], skillDir: os.Path = SkillDir,
     qset: String = "A", chainId: String = "", pos: Int = 1, isLast: Boolean = true, steer: Boolean = false, workerEffort: Option[String] = None, variant: String = ""):
   // typed-footprint arms D and QI (both use the current skill): D = no worker, the parent evaluates in the REPL itself; QI = worker with the query index in its definition
   def direct: Boolean = variant == "D" || variant == "DJ" || variant == "DM"
   def preload: Boolean = variant == "QI" || variant == "QJ"
   // typed arms DJ and QJ (hand-back and JSON hypotheses): the index keeps its `.json` line; QJ also gets the compact hand-back (code as eval references) in the worker text
-  def json: Boolean = variant == "DJ" || variant == "QJ" || variant == "DM" || variant == EdNew
+  def json: Boolean = variant == "DJ" || variant == "QJ" || variant == "DM" || edNew
   def compact: Boolean = variant == "QJ"
   // typed arm M (MCP-direct): arm B0 plus a parent hook; no worker, no REPL, the parent may call only mcp__scala-semantic__* tools
   def mcpOnly: Boolean = variant == "M"
   // typed task1 editing arms (parent-direct, no worker, fresh session): ED-old = skill snapshot pre-typed-20261204, the parent edits and verifies with Bash mill;
   // ED-new = current skill and query index, Bash mill refused by the hook so verification goes through the REPL's compile/test helpers. No other refusal in either arm.
-  def edit: Boolean = variant == EdOld || variant == EdNew
-  def edNew: Boolean = variant == EdNew
+  def edit: Boolean = variant == EdOld || variant == EdNew || split || autoCompact
+  def edNew: Boolean = variant == EdNew || split || autoCompact
+  // ED-split: one session per plan task; ED-compact: one session, auto-compaction forced near 90K
+  def split: Boolean = variant == EdSplit
+  def autoCompact: Boolean = variant == EdCompact
   def noWorker: Boolean = direct || mcpOnly || edit
 // kind: generic scorer for sets whose ids have no dedicated scorer (record | records | pathset); hint: the answer format shown in the prompt
 final case class Question(id: String, text: String, gold: ujson.Value, alt: Option[ujson.Value] = None, kind: String = "", hint: String = "")
@@ -168,6 +178,14 @@ def planTasks(plan: String, from: Int, to: Int): String =
 def task123Prompt(plan: String): String =
   val (h, _) = planParts(plan)
   s"Implement Tasks 1, 2 and 3 of the plan below, in this order, one after the other. The plan was written before the code; follow it. Do not commit.\n\n$h\n\n${planTasks(plan, 1, 3)}"
+
+// ED-split: the session for plan task n of 1..3 (a fresh session each): plan header + that task's section + the previous session's handoff; tasks 1 and 2 end by writing the handoff file
+val SplitTasks = Vector(1, 2, 3)
+def task123SplitPrompt(plan: String, n: Int, repo: os.Path, handoff: Option[String]): String =
+  val (h, _) = planParts(plan)
+  val prev = handoff.fold("")(t => s"\n\nHandoff from the previous session (the earlier tasks are done in the repository; the Scala REPL session is still running, with what that session saved):\n$t")
+  val write = if n < SplitTasks.last then s"\n\nWhen Task $n is done, write a handoff of at most 15 lines to ${repo / HandoffRel} with the Write tool: what is done, changed files, open issues, useful REPL bindings and helpers you saved (saveHelper and note may also be used). A later session reads it. Then stop." else ""
+  s"Implement Task $n of the plan below. The plan was written before the code; follow it. Do not commit. This is one session of a series: earlier sessions did the earlier tasks, later ones do the later tasks.\n\n$h\n\n${planTasks(plan, n, n)}$prev$write"
 
 val FreshWorker = " Spawn a NEW investigator subagent for each question (or small group of related questions); never reuse or message an earlier one. Put a short digest of the facts already established (names, symbols, file:line) in each new investigator's prompt. The REPL session stays warm across investigators, so a new investigator may reuse values published earlier; tell it so."
 val McpOnlySuffix = "\n\nNo subagents, no file reading; use the scala-semantic MCP tools. They report 0-based lines; add 1 when you quote file:line."
@@ -962,6 +980,16 @@ def mdBuildMetrics(runDir: os.Path, evals: Vector[Eval]): ujson.Value =
     "readScalaCalls" -> readScala.size, "readScalaChars" -> readScala.map(_.text.length).sum, "bashScalaCalls" -> bashScala.size, "bashScalaChars" -> bashScala.map(_.text.length).sum,
     "editCalls" -> editCalls, "verifyRuns" -> (bashMill.size + verifyEvals.size))
 
+// per claude session (ED-split: one per plan task, in order; otherwise the single session): parent requests, peak prompt, requests over 100K, recomputed cost
+def sessionBreakdown(runDir: os.Path, parent: Vector[Msg]): ujson.Value =
+  val ids = sessionStreams(runDir).flatMap(p => initSession(streamEvents(os.read(p))))
+  val threads = if ids.nonEmpty then ids.map(id => s"$id.jsonl") else parent.map(_.thread).distinct
+  arr(threads.zipWithIndex.map { (th, i) =>
+    val ms = parent.filter(_.thread == th)
+    obj("session" -> (i + 1), "requests" -> ms.size, "maxContext" -> num(ms.map(_.prompt).maxOption.getOrElse(0L).toDouble), "requestsOver100K" -> ms.count(_.prompt > 100000),
+      "promptTokensOver100K" -> num(ms.map(_.prompt).filter(_ > 100000).sum.toDouble), "costRecomputedUSD" -> ms.map(costOf).sum)
+  })
+
 // worker-side footprint of one phase: tokens, requests, text-tool bypasses of the REPL, steering denials, REPL evaluations
 def typedMetrics(runDir: os.Path, evs: Vector[ujson.Value], worker: Vector[Msg], workerNow: Vector[Eval], parent: Vector[Msg], parentNow: Vector[Eval]): ujson.Value =
   val now = workerNow ++ parentNow // D: the parent's evaluations are the only ones; other arms: the worker's
@@ -969,6 +997,7 @@ def typedMetrics(runDir: os.Path, evs: Vector[ujson.Value], worker: Vector[Msg],
   val bash = tools.filter(_.name == "Bash").flatMap(_.input.getStr("command"))
   val reads = tools.filter(_.name == "Read").flatMap(_.input.getStr("file_path"))
   val thinking = evs.filter(_.getStr("subtype").contains("thinking_tokens")).flatMap(_.getNum("estimated_tokens")).maxOption.getOrElse(0.0)
+  val compactBoundaries = evs.filter(_.getStr("subtype").contains("compact_boundary")).flatMap(_.get("compact_metadata").flatMap(_.getNum("pre_tokens")))
   val steerDenied = if os.exists(runDir / "hook.log") then os.read.lines(runDir / "hook.log").count(_ == "steer") else 0
   obj("workerRequests" -> worker.size, "workerOutputTokens" -> num(worker.map(_.out).sum.toDouble), "thinkingTokensSession" -> num(thinking),
     "workerCacheWriteTokens" -> num(worker.map(m => m.c5 + m.c1).sum.toDouble), "workerCacheReadTokens" -> num(worker.map(_.read).sum.toDouble),
@@ -978,12 +1007,27 @@ def typedMetrics(runDir: os.Path, evs: Vector[ujson.Value], worker: Vector[Msg],
     "evals" -> now.size, "failedEvals" -> now.count(_.failed), "queryEvals" -> now.count(e => QueryRe.findFirstIn(e.code).isDefined),
     "parentRequests" -> parent.size, "parentOutputTokens" -> num(parent.map(_.out).sum.toDouble), "parentMaxContext" -> num(parent.map(_.prompt).maxOption.getOrElse(0L).toDouble),
     "parentMcpCalls" -> parent.flatMap(_.tools).count(_.name.startsWith("mcp__scala-semantic")), "parentReplEvals" -> parentNow.size, "parentReplOutputChars" -> parentNow.map(_.text.length).sum,
-    "mdBuild" -> mdBuildMetrics(runDir, now))
+    "mdBuild" -> mdBuildMetrics(runDir, now),
+    // long-context rate (prompt over 100K tokens bills at 5x for Haiku): requests and their summed prompt tokens, parent and worker
+    "requestsOver100K" -> (parent ++ worker).count(_.prompt > 100000), "promptTokensOver100K" -> num((parent ++ worker).map(_.prompt).filter(_ > 100000).sum.toDouble),
+    "sessions" -> sessionBreakdown(runDir, parent),
+    "compactions" -> compactBoundaries.size, "compactPreTokens" -> arr(compactBoundaries.map(num)))
 
 def hiddenOf(cfg: Cfg, repo: os.Path, runDir: os.Path): R[Option[ujson.Value]] = cfg.phase match
   case Phase.Task1 => hiddenSpecs(repo, runDir, cfg.dryRun).map(Some(_))
   case Phase.Task123 => hiddenTasks(repo, runDir, cfg.dryRun).map(Some(_))
   case _ => Right(None)
+
+// sum of the sessions' modelUsage objects per model; window and output-limit fields take the maximum
+def mergeUsage(results: Vector[ujson.Value]): ujson.Value =
+  val per = results.flatMap(_.get("modelUsage")).flatMap(_.objOpt).flatMap(_.toVector)
+  ujson.Obj.from(per.groupBy(_._1).toVector.sortBy(_._1).map { (model, entries) =>
+    val fields = entries.flatMap(_._2.objOpt.map(_.toVector).getOrElse(Vector.empty)).groupBy(_._1).toVector.sortBy(_._1).flatMap { (k, vs) =>
+      val ns = vs.flatMap(_._2.numOpt)
+      if ns.isEmpty then None else Some(k -> num(if k == "contextWindow" || k == "maxOutputTokens" then ns.max else ns.sum))
+    }
+    model -> (ujson.Obj.from(fields): ujson.Value)
+  })
 
 def scoreRun(runDir: os.Path, qs: Vector[Question]): R[ujson.Value] =
   for
@@ -998,10 +1042,12 @@ def scoreRun(runDir: os.Path, qs: Vector[Question]): R[ujson.Value] =
     val exclude = cfg.resumeFrom.fold(Set.empty[String])(uuidsOf)
     val msgs = transcriptsOf(runDir, exclude)
     val parent = msgs.filter(_.role == "parent"); val worker = msgs.filter(_.role == "worker")
-    val modelUsage = res.flatMap(_.get("modelUsage")).getOrElse(obj())
+    // ED-split: one result event per session (each fresh, cost not cumulative): the run's cost and usage are their sums
+    val sessionResults = if cfg.split then sessionStreams(runDir).flatMap(p => resultEvent(streamEvents(os.read(p)))) else Vector.empty
+    val modelUsage = if cfg.split then mergeUsage(sessionResults) else res.flatMap(_.get("modelUsage")).getOrElse(obj())
     val reportedByBucket = modelUsage.objOpt.map(_.toVector).getOrElse(Vector.empty)
       .map((k, v) => modelBucket(k) -> v.getNum("costUSD").getOrElse(0.0)).groupMapReduce(_._1)(_._2)(_ + _)
-    val reported = res.flatMap(_.getNum("total_cost_usd")).getOrElse(0.0)
+    val reported = if cfg.split then sessionResults.flatMap(_.getNum("total_cost_usd")).sum else res.flatMap(_.getNum("total_cost_usd")).getOrElse(0.0)
     val recomputed = msgs.map(costOf).sum
     // total_cost_usd of a resumed session is cumulative over the whole session: charge only this run's own messages
     val resumedReported = cfg.resumeFrom.flatMap(rf => Try(os.read(rf / "stream.jsonl")).toOption).flatMap(t => resultEvent(streamEvents(t))).flatMap(_.getNum("total_cost_usd"))
@@ -1091,22 +1137,74 @@ def resumeOf(cfg: Cfg): R[Option[(os.Path, String)]] = cfg.resumeFrom match
     yield Some((repo, sid))
   case _ => Right(None)
 
-def launch(cfg: Cfg, qs: Vector[Question], args: Vector[String], env: Map[String, String], repo: os.Path, runDir: os.Path): R[(Int, Double)] =
+// tag: "" or "-n" (ED-split session n): stream, stderr and the fake session id carry it; stop = false keeps the REPL running for the next session
+def launch(cfg: Cfg, qs: Vector[Question], args: Vector[String], env: Map[String, String], repo: os.Path, runDir: os.Path, tag: String = "", stop: Boolean = true): R[(Int, Double)] =
   val (res, wall) = timed(
     if cfg.dryRun then
       val fake = obj("type" -> "result", "subtype" -> "success", "is_error" -> false, "total_cost_usd" -> 0,
         "result" -> (if cfg.phase.editing then "(dry-run)" else fakeReconText(cfg.phase, qs)), "modelUsage" -> obj())
-      val init = obj("type" -> "system", "subtype" -> "init", "session_id" -> "dry-run-session")
-      attempt("fake stream")(os.write.over(runDir / "stream.jsonl", ujson.write(init) + "\n" + ujson.write(fake) + "\n")).map(_ => 0)
+      val init = obj("type" -> "system", "subtype" -> "init", "session_id" -> s"dry-run-session$tag")
+      attempt("fake stream")(os.write.over(runDir / s"stream$tag.jsonl", ujson.write(init) + "\n" + ujson.write(fake) + "\n")).map(_ => 0)
     else
       attempt("claude")(os.proc(args).call(cwd = repo, env = env, propagateEnv = false, check = false,
-        stdout = os.PathRedirect(runDir / "stream.jsonl"), stderr = os.PathRedirect(runDir / "stderr.txt"), timeout = 2700000L).exitCode))
-  val stopped = if cfg.arm.worker && !(cfg.arm.keepsRepl && !cfg.isLast) then Some(stopRepl(repo, cfg.skillDir)) else None
+        stdout = os.PathRedirect(runDir / s"stream$tag.jsonl"), stderr = os.PathRedirect(runDir / s"stderr$tag.txt"), timeout = 2700000L).exitCode))
+  val stopped = if stop && cfg.arm.worker && !(cfg.arm.keepsRepl && !cfg.isLast) then Some(stopRepl(repo, cfg.skillDir)) else None
   stopped.foreach(s => println(s"repl stop: ${s.fold(e => s"FAILED $e", _ => "ok")}"))
   for
     code <- res
     _ <- stopped.getOrElse(Right(()))
   yield (code, wall)
+
+// ED-split sessions: stream-1.jsonl .. stream-3.jsonl in the run dir (stream.jsonl is their concatenation)
+def sessionStreams(runDir: os.Path): Vector[os.Path] =
+  if !os.exists(runDir) then Vector.empty else os.list(runDir).filter(_.last.matches("""stream-\d+\.jsonl""")).sortBy(_.last).toVector
+
+// the handoff the session wrote: archived as handoff-n.md in the run dir and removed from the repo (the next session's Write then needs no prior Read); without a file, the end of its final message
+def takeHandoff(repo: os.Path, runDir: os.Path, n: Int, tag: String): R[Option[String]] =
+  attempt("handoff") {
+    val p = repo / HandoffRel
+    if os.exists(p) then
+      val t = os.read(p).take(4000)
+      os.copy.over(p, runDir / s"handoff-$n.md", createFolders = true)
+      os.remove(p)
+      Some(t)
+    else
+      val fin = Try(os.read(runDir / s"stream$tag.jsonl")).toOption.flatMap(t => resultEvent(streamEvents(t))).flatMap(_.getStr("result")).getOrElse("")
+      os.write.over(runDir / s"handoff-$n.missing.txt", "no handoff file written; the final message is passed on instead\n")
+      Some("(the previous session wrote no handoff file; its final message follows)\n" + fin.takeRight(1500))
+  }
+
+val MinSessionBudget = 0.05
+// ED-split: one fresh claude -p session per plan task in the same repo copy, the REPL session warm across them (stopped once, at the end). Session n gets the remainder of the run cap
+// (cap minus what the earlier sessions reported), so the whole run stays within it; a remainder under MinSessionBudget ends the series (that run fails its hidden specs).
+def launchSplit(cfg: Cfg, qs: Vector[Question], plan: String, suffix: String, mcpFile: os.Path, env: Map[String, String], repo: os.Path, runDir: os.Path): R[(Int, Double)] =
+  final case class St(handoff: Option[String], exit: Int, wall: Double, spent: Double)
+  def spentIn(tag: String): Double = Try(os.read(runDir / s"stream$tag.jsonl")).toOption.flatMap(t => resultEvent(streamEvents(t))).flatMap(_.getNum("total_cost_usd")).getOrElse(0.0)
+  val series = attempt("handoff dir")(os.makeDir.all(repo / HandoffRel / os.up)).flatMap(_ =>
+    SplitTasks.foldLeft[R[St]](Right(St(None, 0, 0.0, 0.0))) { (acc, n) =>
+      acc.flatMap { st =>
+        val remaining = cfg.capUsd - st.spent
+        if remaining < MinSessionBudget then
+          println(s"split: session $n skipped, remaining budget $$${f"$remaining%.4f"}")
+          Right(st)
+        else
+          val tag = s"-$n"
+          val args = claudeArgs(cfg, task123SplitPrompt(plan, n, repo, st.handoff) + suffix, mcpFile, None, None, remaining)
+          for
+            _ <- attempt("write command")(os.write.over(runDir / s"command$tag.txt", envPrefixOf(cfg) + args.map(shQuote).mkString(" \\\n  ") + "\n"))
+            ran <- launch(cfg, qs, args, env, repo, runDir, tag, stop = false)
+            sid = Try(os.read(runDir / s"stream$tag.jsonl")).toOption.flatMap(t => initSession(streamEvents(t))).getOrElse("unknown")
+            _ <- if cfg.dryRun then Right(()) else copyTranscripts(repo, sid, runDir)
+            handoff <- if n < SplitTasks.last then takeHandoff(repo, runDir, n, tag) else Right(None)
+          yield St(handoff, if ran._1 != 0 then ran._1 else st.exit, st.wall + ran._2, st.spent + spentIn(tag))
+      }
+    })
+  val stopped = stopRepl(repo, cfg.skillDir)
+  println(s"repl stop: ${stopped.fold(e => s"FAILED $e", _ => "ok")}")
+  for
+    st <- series
+    _ <- attempt("concatenate streams")(os.write.over(runDir / "stream.jsonl", sessionStreams(runDir).map(os.read(_)).mkString))
+  yield (st.exit, st.wall)
 
 def appendLedger(score: ujson.Value, meta: Meta): R[Unit] =
   val c = score("cost")
@@ -1140,7 +1238,8 @@ def runOne(cfg: Cfg): R[(os.Path, ujson.Value)] =
     resume <- resumeOf(cfg)
     prepared <- resume.fold(exportAndPrepare(runDir))((repo, _) => Right((repo, 0.0)))
     (repo, prepSeconds) = prepared
-    prompt = taskPrompt(cfg.phase, plan, qs) + (if cfg.arm.chain then chainSuffix(cfg, index) else if cfg.mcpOnly then McpOnlySuffix else armSuffix(cfg.arm, cfg.phase))
+    suffix = if cfg.arm.chain then chainSuffix(cfg, index) else if cfg.mcpOnly then McpOnlySuffix else armSuffix(cfg.arm, cfg.phase)
+    prompt = (if cfg.split then task123SplitPrompt(plan, SplitTasks.head, repo, None) else taskPrompt(cfg.phase, plan, qs)) + suffix // ED-split: this is session 1; launchSplit builds the others
     mcpFile = runDir / "mcp.json"
     _ <- attempt("write mcp.json")(os.write.over(mcpFile, ujson.write(mcpConfig(cfg.arm, repo), indent = 2)))
     agents <- if cfg.arm.worker && !cfg.noWorker then
@@ -1153,17 +1252,17 @@ def runOne(cfg: Cfg): R[(os.Path, ujson.Value)] =
     _ <- writeHook(cfg, repo, runDir)
     prevCost = if cfg.arm.chain then cfg.resumeFrom.flatMap(rf => Try(os.read(rf / "stream.jsonl")).toOption).flatMap(t => resultEvent(streamEvents(t))).flatMap(_.getNum("total_cost_usd")).getOrElse(0.0) else 0.0
     args = claudeArgs(cfg, prompt, mcpFile, agents, resume.map(_._2), cfg.capUsd + prevCost)
-    childEnv = (sys.env - CodeModeVar) ++ (if cfg.arm.worker then replEnv(repo) else Map.empty) ++ (if cfg.arm == Arm.B1 then Map(CodeModeVar -> "1") else Map.empty)
+    childEnv = (sys.env - CodeModeVar) ++ (if cfg.arm.worker then replEnv(repo) else Map.empty) ++ (if cfg.arm == Arm.B1 then Map(CodeModeVar -> "1") else Map.empty) ++ (if cfg.autoCompact then Map(CompactEnvVar -> CompactPct) else Map.empty)
     (env, removedEnv, removedPath) = cleanEnv(childEnv)
-    envPrefix = if cfg.arm == Arm.B1 then s"env $CodeModeVar=1 " else ""
+    envPrefix = envPrefixOf(cfg)
     _ <- attempt("write command.txt")(os.write.over(runDir / "command.txt", envPrefix + args.map(shQuote).mkString(" \\\n  ") + "\n"))
     warmSeconds <- if cfg.arm.worker && !(cfg.arm.keepsRepl && resume.isDefined) then warmRepl(repo, cfg.skillDir) else Right(0.0)
     started = java.time.Instant.now().toString
-    ran <- launch(cfg, qs, args, env, repo, runDir)
+    ran <- if cfg.split then launchSplit(cfg, qs, plan, suffix, mcpFile, env, repo, runDir) else launch(cfg, qs, args, env, repo, runDir)
     _ <- if cfg.arm.chain then copyKnowledge(repo, runDir) else Right(())
     streamText <- attempt("stream")(os.read(runDir / "stream.jsonl"))
     sid = initSession(streamEvents(streamText)).getOrElse("unknown")
-    _ <- if cfg.dryRun then Right(()) else copyTranscripts(repo, sid, runDir)
+    _ <- if cfg.dryRun || cfg.split then Right(()) else copyTranscripts(repo, sid, runDir) // ED-split copied each session's transcript already
     meta = Meta(runId, cfg, repo, sid, ran._2, prepSeconds, warmSeconds, ran._1, started, removedEnv, removedPath, quotaBefore)
     _ <- attempt("write run.json")(os.write.over(runDir / "run.json", ujson.write(metaJson(meta), indent = 2)))
     score <- scoreRun(runDir, qs)
@@ -1172,6 +1271,8 @@ def runOne(cfg: Cfg): R[(os.Path, ujson.Value)] =
   yield (runDir, score)
 
 val CodeModeVar = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
+val CompactEnvVar = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
+def envPrefixOf(cfg: Cfg): String = (if cfg.arm == Arm.B1 then s"env $CodeModeVar=1 " else "") + (if cfg.autoCompact then s"env $CompactEnvVar=$CompactPct " else "")
 
 def describe(runDir: os.Path, score: ujson.Value): String =
   val corr = score("correctness")
@@ -1352,8 +1453,10 @@ def typedFlags(arm: String): R[Map[String, String]] = arm match
   case "M" => Right(Map.empty) // MCP-direct: arm B0 (no worker, no REPL), the parent hook allows only mcp__scala-semantic__* (Cfg.mcpOnly)
   case EdOld => Right(Map("skill-dir" -> BaselineSkill)) // task1 editing arm: old skill, parent edits and verifies with Bash mill (Cfg.edit)
   case EdNew => Right(Map.empty) // task1 editing arm: current skill and index, Bash mill refused by the hook, verification through compile/test (Cfg.edNew)
+  case EdSplit => Right(Map.empty) // task123 editing arm: ED-new, one fresh session per plan task, handoff file between them (Cfg.split)
+  case EdCompact => Right(Map.empty) // task123 editing arm: ED-new, auto-compaction forced near 90K tokens by CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (Cfg.autoCompact)
   case "QJ" => Right(Map.empty) // QI + compact hand-back (code as eval references) + the .json line (Cfg.compact)
-  case other => Left(s"unknown typed arm $other (base|Q|QS|QSE|D|DM|QI|DJ|QJ|M|ED-old|ED-new)")
+  case other => Left(s"unknown typed arm $other (base|Q|QS|QSE|D|DM|QI|DJ|QJ|M|ED-old|ED-new|ED-split|ED-compact)")
 
 def typedBrief(sc: ujson.Value): String =
   sc.get("typed").fold("") { t =>
@@ -1367,13 +1470,17 @@ def typedBrief(sc: ujson.Value): String =
 val EdCapUsd = "0.40"
 // task123 (plan tasks 1-3, one session): round 8 measured $0.023 per task1 run (Haiku, 17-19 requests, peak context ~50K); 3 tasks x ~4 (context grows with the files read) is ~$0.09,
 // so the cap of 0.20 is ~2x that (below the 0.30 maximum). A run stopped by the cap is a failed run, not a cheaper one: raise it only after a first run shows its real cost. runOne refuses a run when spent + cap > Ceiling.
-val EdCapUsd123 = "0.20"
-def isEdArm(arm: String): Boolean = arm == EdOld || arm == EdNew
+// ED-split gets the remainder of this cap per session (launchSplit), so the whole run stays within it. 0.80: round 9 showed a smaller visible budget makes the model stop early
+val EdCapUsd123 = "0.80"
+def isEdArm(arm: String): Boolean = arm == EdOld || arm == EdNew || arm == EdSplit || arm == EdCompact
 
 def edBrief(sc: ujson.Value): String =
   val t = sc.get("typed").getOrElse(obj())
   def n(k: String) = t.get("mdBuild").flatMap(_.getNum(k)).getOrElse(0.0).toInt
-  s" replChars=${n("replEvalChars")} readScala=${n("readScalaCalls")}/${n("readScalaChars")} md=${n("mdChars")} mill=${n("bashMillCalls")}/${n("bashMillChars")} helper=${n("buildEvalChars")} verify=${n("verifyRuns")} edits=${n("editCalls")}"
+  s" replChars=${n("replEvalChars")} readScala=${n("readScalaCalls")}/${n("readScalaChars")} md=${n("mdChars")} mill=${n("bashMillCalls")}/${n("bashMillChars")} helper=${n("buildEvalChars")} verify=${n("verifyRuns")} edits=${n("editCalls")}" + {
+    def tn(k: String) = t.getNum(k).getOrElse(0.0).toInt
+    s" req>100K=${tn("requestsOver100K")} tok>100K=${tn("promptTokensOver100K") / 1000}K compactions=${tn("compactions")} sessions=${t.get("sessions").flatMap(_.arrOpt).map(_.size).getOrElse(0)}"
+  }
 
 def gateLine(cap: Double): String =
   val s = spent
@@ -1383,8 +1490,9 @@ def cmdTyped(f: Map[String, String]): R[String] =
   for
     arm <- need(f, "arm")
     vf <- typedFlags(arm)
-    phase = f.getOrElse("phase", if isEdArm(arm) then "task1" else "recon")
-    _ <- if isEdArm(arm) && phase != "task1" && phase != "task123" then Left(s"arm $arm runs only --phase task1|task123")
+    phase = f.getOrElse("phase", if arm == EdSplit || arm == EdCompact then "task123" else if isEdArm(arm) then "task1" else "recon")
+    _ <- if (arm == EdSplit || arm == EdCompact) && phase != "task123" then Left(s"arm $arm runs only --phase task123")
+      else if isEdArm(arm) && phase != "task1" && phase != "task123" then Left(s"arm $arm runs only --phase task1|task123")
       else if !isEdArm(arm) && phase != "recon" then Left(s"arm $arm runs only --phase recon (task1|task123 are for ED-old|ED-new)") else Right(())
     flags = f ++ vf ++ Map("arm" -> (if arm == "M" then "B0" else "F"), "phase" -> phase, "variant" -> arm) ++ Map("model" -> f.getOrElse("model", "haiku"), "cap-usd" -> f.getOrElse("cap-usd", if phase == "task123" then EdCapUsd123 else if isEdArm(arm) then EdCapUsd else "0.12"))
     cfg <- parseCfg(flags)
@@ -1428,10 +1536,11 @@ def edSection(work: os.Path): Vector[String] =
     def m(k: String) = t.get("mdBuild").flatMap(_.getNum(k)).getOrElse(0.0)
     def c(k: String) = t.getNum(k).getOrElse(0.0)
     Vector(sc("cost")("ledgerCostUSD").num, c("parentRequests"), c("parentOutputTokens"), c("parentMaxContext") / 1000, m("replEvalChars"), m("readScalaChars"), m("mdChars"), m("bashMillChars"), m("buildEvalChars"),
-      m("verifyRuns"), m("millInvocations"), m("editCalls"), hidden(sc)._1, sc("wallSeconds").num)
-  val head = "| arm | rep | cost | parent req | out tok | peak ctx K | REPL chars | Read .scala chars | md chars (Read/grep/helpers) | Bash mill chars | compile/test helper chars | verify runs | mill invocations | edits | hidden pass | wall s | valid |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|"
+      m("verifyRuns"), m("millInvocations"), m("editCalls"), hidden(sc)._1, sc("wallSeconds").num,
+      c("requestsOver100K"), c("promptTokensOver100K") / 1000, c("compactions"))
+  val head = "| arm | rep | cost | parent req | out tok | peak ctx K | REPL chars | Read .scala chars | md chars (Read/grep/helpers) | Bash mill chars | compile/test helper chars | verify runs | mill invocations | edits | hidden pass | wall s | valid | req >100K | prompt tok >100K (K) | compactions |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|---:|---:|---:|"
   def row(a: String, r: String, v: Vector[Double], hid: String, valid: String) =
-    f"| $a | $r | ${v(0)}%.3f | ${v(1)}%.1f | ${v(2)}%.0f | ${v(3)}%.0f | ${v(4)}%.0f | ${v(5)}%.0f | ${v(6)}%.0f | ${v(7)}%.0f | ${v(8)}%.0f | ${v(9)}%.1f | ${v(10)}%.1f | ${v(11)}%.1f | $hid | ${v(13)}%.0f | $valid |"
+    f"| $a | $r | ${v(0)}%.3f | ${v(1)}%.1f | ${v(2)}%.0f | ${v(3)}%.0f | ${v(4)}%.0f | ${v(5)}%.0f | ${v(6)}%.0f | ${v(7)}%.0f | ${v(8)}%.0f | ${v(9)}%.1f | ${v(10)}%.1f | ${v(11)}%.1f | $hid | ${v(13)}%.0f | $valid | ${v(14)}%.1f | ${v(15)}%.0f | ${v(16)}%.1f |"
   if runs.isEmpty then Vector.empty
   else
     val per = runs.sortBy((v, sc) => (v, sc("rep").num)).map((v, sc) => row(v, sc("rep").num.toInt.toString, cols(sc), hidden(sc)._2, sc("valid").bool.toString))
@@ -1439,7 +1548,7 @@ def edSection(work: os.Path): Vector[String] =
       val cs = g.map((_, sc) => cols(sc)); val avg = cs.transpose.map(x => mean(x))
       row(v, s"mean of ${g.size}", avg.toVector, f"${avg(12)}%.2f", "")
     }
-    Vector("", "task1 editing arms (ED-old vs ED-new)", head) ++ per ++ means
+    Vector("", "task1/task123 editing arms (ED-old, ED-new, ED-split, ED-compact)", head) ++ per ++ means
 
 // hidden-check: runs the task123 hidden specs (the scoring code path) on a prepared checkout of StartCommit. mode none: nothing applied, every task must fail;
 // mode gold: the ImplCommit tree is laid over the checkout first, every task must pass. The plan's tasks are one squashed commit, so gold also carries task 4's View/Page changes.
@@ -1494,7 +1603,7 @@ def cmdTypedReport(f: Map[String, String]): R[String] =
     }
   }
 
-val Usage = "usage: bench-run (typed --arm base|Q|QS|QSE|D|DM|QI|DJ|QJ|M --set A|A2|B|DOC --rep n --work dir [--cap-usd 0.12] [--model haiku] [--dry-run] | typed --arm ED-old|ED-new [--phase task1|task123] --rep n --work dir [--cap-usd 0.40|0.20] [--dry-run] | hidden-check --repo dir --mode gold|none --work dir | typed-report --work dir | run ... [--steer] [--worker-effort low] [--variant name] [--set A|B] | chain --arm F|P|H --rep n --work dir [--sets A,A2,B] [--cap-phase 0.10] [--model haiku] [--skill-dir dir] [--smoke] [--dry-run] | report --work dir | run --arm B0|T2|T2F|B1 --phase recon|task1|smoke|smoke-recon --rep n --work dir [--cap-usd x] [--model m] [--resume-from dir] [--skill-dir dir] [--dry-run] | matrix --arms B0,T2F,B1 --reps 2,3 --work dir [--phase smoke-recon] [--cap-recon 0.6] [--cap-task1 0.45] [--dry-run] | score --run dir | ledger)"
+val Usage = "usage: bench-run (typed --arm base|Q|QS|QSE|D|DM|QI|DJ|QJ|M --set A|A2|B|DOC --rep n --work dir [--cap-usd 0.12] [--model haiku] [--dry-run] | typed --arm ED-old|ED-new|ED-split|ED-compact [--phase task1|task123] --rep n --work dir [--cap-usd 0.40|0.20] [--dry-run] | hidden-check --repo dir --mode gold|none --work dir | typed-report --work dir | run ... [--steer] [--worker-effort low] [--variant name] [--set A|B] | chain --arm F|P|H --rep n --work dir [--sets A,A2,B] [--cap-phase 0.10] [--model haiku] [--skill-dir dir] [--smoke] [--dry-run] | report --work dir | run --arm B0|T2|T2F|B1 --phase recon|task1|smoke|smoke-recon --rep n --work dir [--cap-usd x] [--model m] [--resume-from dir] [--skill-dir dir] [--dry-run] | matrix --arms B0,T2F,B1 --reps 2,3 --work dir [--phase smoke-recon] [--cap-recon 0.6] [--cap-task1 0.45] [--dry-run] | score --run dir | ledger)"
 
 @main def benchRun(args: String*): Unit =
   val res = args.toList match

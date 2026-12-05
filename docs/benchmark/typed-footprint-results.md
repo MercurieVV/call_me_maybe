@@ -268,3 +268,19 @@ Ceiling raised to 13.30. Work dir `.../scratchpad/bench/ed123b`. Ledger after: $
 - No Markdown reads in any run: the plan text is in the prompt, so md helpers do not apply to this task.
 - Cost is dominated by context growth: peak 141-211K tokens, 50-99 requests. The next lever for long edits is the context itself
   (checkpoint/compaction, results bound in the REPL instead of printed), not tool output size.
+
+## Round 11: one session per task (ED-split) and compaction at ~90K (ED-compact) (2026-12-05)
+
+Tasks 1-3, Haiku, cap $0.80 per run. Work dir `.../scratchpad/bench/ed123c`. Ceiling 15.50; ledger after: $14.8163 (ED-compact rep 3
+refused by the gate). Reference: round 10 ED-new $0.29/0.69/0.66, hidden 6/8/8; ED-old $0.73 mean, 7/7/7.
+
+| arm | costs | hidden passed (of 8) | requests | peak context | req > 100K | notes |
+|---|---|---|---|---|---|---|
+| ED-split | 0.248, 0.687, 0.576 | 8, 8, 8 | 75-111 | 119-146K | 13-57 | per session: task1 16-22 req / 53-56K; task2 28-44 req / 119-134K; task3 31-49 req / 93-147K |
+| ED-compact | 0.100, 0.066 | 2, 2 | 38-53 | 85-87K | 0 | 1-2 compactions; after compaction the model no longer knew the REPL route (prompt-suffix instructions were lost), Bash mill was refused, it stopped mid Task 2 |
+
+- ED-split: best quality of any arm (all 8 hidden commands in all 3 runs, incl. the ripple-suite `__.test`), mean cost $0.50 (ED-new
+  $0.55). It does not stay under 100K: Tasks 2 and 3 each exceed it alone. Splitting further (per step) or compaction inside a task is
+  still needed for cost.
+- ED-compact: invalid as a test of compaction. The tool instructions lived in the prompt suffix, and compaction summarised them away;
+  instructions must survive compaction (`--append-system-prompt` or a project CLAUDE.md), then rerun.
