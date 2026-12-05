@@ -242,3 +242,29 @@ Work dir `.../scratchpad/bench/ed`. Ledger after: $8.5995 of $10.60.
 - ED-old left a Mill daemon per run (Bash `mill` from the agent); the runner killed it.
 - The dsh long-horizon figures (139 turns, 24 mill calls / 110K chars, 12 Markdown reads per run) come from multi-task runs; a test of
   the build/Markdown helpers on editing needs a task of that size (plan tasks 1-3 chained), not task1 alone.
+
+## Round 9: tasks 1-3 in one session, ED-old vs ED-new (2026-12-04): invalid, budget-limited
+
+Cap $0.20 per run. Every run ended on the budget: five final messages say "I stopped ... because the budget ran out / is nearly spent"
+(claude -p shows the model its remaining budget), the sixth ended with error_max_budget_usd. Costs ED-old 0.064, 0.193, 0.209;
+ED-new 0.195, 0.040, 0.020; hidden commands passed (of 8) ED-old 5, 6, 7; ED-new 6, 5, 2. Not comparable: how far each run got depends
+on when the model decided to stop. Markdown reads 0 in all six; build output 3-19K chars of 51-131K peak context; .scala reads 1-36K.
+Needs a cap well above the expected cost (>= $0.80) so the budget does not shape behaviour. Ledger after: $9.3189 of $10.60.
+
+## Round 10: tasks 1-3 in one session, cap $0.80 (2026-12-05)
+
+Same arms as round 9, cap $0.80 (not reached: no run mentions the budget as a reason to stop; all six report Tasks 1-3 implemented).
+Ceiling raised to 13.30. Work dir `.../scratchpad/bench/ed123b`. Ledger after: $13.1403 of $13.30.
+
+| arm | costs | mean | hidden passed (of 8) | parent requests | verifications | build output chars | .scala Read chars | peak context | wall s |
+|---|---|---:|---|---|---|---|---|---|---|
+| ED-old | 0.767, 0.675, 0.737 | 0.726 | 7, 7, 7 | 81-99 | 30-50 Bash mill | 16K, 89K, 17K | 45-71K | 198-211K | 479-622 |
+| ED-new | 0.289, 0.694, 0.660 | 0.548 | 6, 8, 8 | 51-82 | 15-32 compile/test | 12-17K | 28-55K | 141-196K | 500-750 |
+
+- ED-new -25% mean cost (-7% without its cheapest run), 7.3 vs 7.0 hidden commands; the final `__.test` (ripple suites) passed only
+  in ED-new (2 of 3). n=3 with a wide spread; treat the direction as likely, the size as unsettled.
+- Verification runs halve (30-50 -> 15-32): each compile/test returns a compact verdict, so the model re-runs less. One ED-old run
+  read 89K chars of mill output.
+- No Markdown reads in any run: the plan text is in the prompt, so md helpers do not apply to this task.
+- Cost is dominated by context growth: peak 141-211K tokens, 50-99 requests. The next lever for long edits is the context itself
+  (checkpoint/compaction, results bound in the REPL instead of printed), not tool output size.

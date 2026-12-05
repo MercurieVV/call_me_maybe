@@ -22,7 +22,7 @@ val TargetRepo = os.Path(sys.env.getOrElse("BENCH_TARGET", "/Users/viktorskalini
 val StartCommit = "8de661c"
 val ImplCommit = "e864d70"
 val PlanPath = "docs/superpowers/plans/2026-11-16-source-changes.md"
-val Ceiling = 10.60 // 5.50 + 0.60 describe/hints phase 4 + 1.20 persistent-worker phase 4 (raised 2026-12-04) + 1.30 typed-footprint 2026-12-04 + 2.00 md/build 2026-12-04
+val Ceiling = 13.30 // 5.50 + 0.60 describe/hints phase 4 + 1.20 persistent-worker phase 4 (raised 2026-12-04) + 1.30 typed-footprint 2026-12-04 + 2.00 md/build 2026-12-04 + 2.70 task123 rerun 2026-12-05
 val QuotaLimit = 0.85
 val BenchDir = ProjectRoot / "docs" / "benchmark" / "tiered-agent"
 val LedgerFile = BenchDir / "ledger.jsonl"
@@ -61,8 +61,11 @@ enum Arm:
 enum Phase(val tag: String):
   case Recon extends Phase("recon")
   case Task1 extends Phase("task1")
+  case Task123 extends Phase("task123")
   case Smoke extends Phase("smoke")
   case SmokeRecon extends Phase("smoke-recon")
+  // editing phases: the parent edits the target repo and the hidden specs score it
+  def editing: Boolean = this == Task1 || this == Task123
 
 val EdOld = "ED-old"
 val EdNew = "ED-new"
@@ -102,6 +105,7 @@ def parseCfg(f: Map[String, String]): R[Cfg] =
     phase <- need(f, "phase").flatMap {
       case "recon" => Right(Phase.Recon)
       case "task1" => Right(Phase.Task1)
+      case "task123" => Right(Phase.Task123)
       case "smoke" => Right(Phase.Smoke)
       case "smoke-recon" => Right(Phase.SmokeRecon)
       case p => Left(s"unknown phase $p")
@@ -152,6 +156,18 @@ def planParts(plan: String): (String, String) =
 def task1Prompt(plan: String): String =
   val (h, t) = planParts(plan)
   s"Implement Task 1 of the plan below. The plan was written before the code; follow it. Do not commit.\n\n$h\n\n$t"
+
+// the plan's tasks `from` to `to` (their "### Task n" sections, up to the heading of task to + 1 or the end)
+def planTasks(plan: String, from: Int, to: Int): String =
+  val lines = plan.linesIterator.toVector
+  val a = lines.indexWhere(_.matches(raw"^### Task $from\b.*"))
+  val b = lines.indexWhere(_.matches(raw"^### Task ${to + 1}\b.*"))
+  if a < 0 then "" else lines.slice(a, if b < 0 then lines.size else b).mkString("\n")
+
+// task123: ONE prompt, one fresh session, the plan header plus its tasks 1 to 3 (task 4 is the browser page and docs: not part of the session); nothing says which docs to read
+def task123Prompt(plan: String): String =
+  val (h, _) = planParts(plan)
+  s"Implement Tasks 1, 2 and 3 of the plan below, in this order, one after the other. The plan was written before the code; follow it. Do not commit.\n\n$h\n\n${planTasks(plan, 1, 3)}"
 
 val FreshWorker = " Spawn a NEW investigator subagent for each question (or small group of related questions); never reuse or message an earlier one. Put a short digest of the facts already established (names, symbols, file:line) in each new investigator's prompt. The REPL session stays warm across investigators, so a new investigator may reuse values published earlier; tell it so."
 val McpOnlySuffix = "\n\nNo subagents, no file reading; use the scala-semantic MCP tools. They report 0-based lines; add 1 when you quote file:line."
@@ -234,7 +250,7 @@ def disallowed(arm: Arm, phase: Phase, direct: Boolean = false): Vector[String] 
 // explicit allow list: in -p mode every tool that needs permission is otherwise denied
 def allowed(arm: Arm, phase: Phase, skillDir: os.Path = SkillDir, direct: Boolean = false): Vector[String] =
   val shell = Vector("Bash(mill:*)", "Bash(grep:*)", "Bash(sed:*)", "Bash(cat:*)", "Bash(ls:*)", "Bash(find:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)")
-  val edits = if phase == Phase.Task1 then Vector("Edit", "Write") else Vector.empty
+  val edits = if phase.editing then Vector("Edit", "Write") else Vector.empty
   val tier = arm match
     case Arm.B0 => Vector("mcp__scala-semantic")
     case Arm.B1 => Vector("mcp__scala-semantic", "REPL")
@@ -711,6 +727,66 @@ def hiddenSpecs(repo: os.Path, runDir: os.Path, dry: Boolean): R[ujson.Value] =
       }
       obj("skipped" -> false, "results" -> arr(results))
 
+// ---- hidden specs (task123) ------------------------------------------------------------------------
+// The plan's tasks 1 to 4 were ONE squashed implementation commit (ImplCommit), so the specs of tasks 2 and 3 come from the same commit; there is no per-task commit.
+// Specs are applied per task and cumulatively (task 1 specs, run, then task 2 specs added, run, ...), so a task passes on its own specs without needing the later ones.
+// Ripple files (HostLaws, HeadlessHostSuite, HostedSuite, WsHost*Suite, ViewSuite) are not copied: the model must update those constructions itself; ViewSuite also holds task 4 tests.
+// A final __.test run covers them all.
+final case class HiddenTask(n: Int, specs: Vector[String], commands: Vector[Vector[String]])
+def millTest(m: String): Vector[String] = Vector("mill", "--no-daemon", m)
+val HiddenTasks = Vector(
+  HiddenTask(1, SpecFiles, Vector(millTest("domain.code.common.test"), millTest("ui.common.test"))),
+  HiddenTask(2, Vector(
+    "ui/common/test/src/graphx/ui/common/RetextCanvasSuite.scala",
+    "ui/common/test/src/graphx/ui/common/RetextsSuite.scala",
+    "ui/common/test/src/graphx/ui/common/SceneDiffSuite.scala",
+    "ui/arhitecture/test/src/graphx/ui/arhitecture/UiWorldLaws.scala",
+    "ui/arhitecture/test/src/graphx/ui/arhitecture/WorldGens.scala",
+    "ui/details/graph/test/src/graphx/ui/details/graph/DiveSuite.scala"),
+    Vector(millTest("ui.common.test"), millTest("ui.arhitecture.test"), millTest("ui.details.graph.test"))),
+  HiddenTask(3, Vector(
+    "viewer/details/ws/test/src/graphx/viewer/details/ws/InlineComposeSuite.scala",
+    "viewer/details/ws/test/src/graphx/viewer/details/ws/SceneDrawSuite.scala",
+    "viewer/details/ws/test/src/graphx/viewer/details/ws/SessionSuite.scala",
+    "viewer/common/test/src/graphx/viewer/common/CodecsSuite.scala",
+    "viewer/common/test/src/graphx/viewer/common/DrawDiffSuite.scala"),
+    Vector(millTest("viewer.details.ws.test"), millTest("viewer.common.test"))))
+val HiddenFinal = millTest("__.test")
+
+def writeSpecs(repo: os.Path, specs: Vector[String]): R[Unit] =
+  specs.foldLeft[R[Unit]](Right(())) { (acc, f) =>
+    acc.flatMap(_ => sh(Seq("git", "-C", TargetRepo.toString, "show", s"$ImplCommit:$f"), TargetRepo, merge = false)
+      .flatMap(t => attempt(s"write $f")(os.write.over(repo / os.RelPath(f), t, createFolders = true))))
+  }
+
+// a Bash mill of the model (ED-old) leaves a daemon holding the repo's out lock (its command line does not name the repo, so pkill -f cannot find it); `mill shutdown` stops it. Best effort.
+def stopMill(repo: os.Path): Unit =
+  val _ = shRaw(Seq("mill", "shutdown"), repo, timeoutMs = 120000L)
+
+def runHidden(c: Vector[String], repo: os.Path, runDir: os.Path, task: Int, tag: String): ujson.Value =
+  shRaw(c, repo, timeoutMs = 1800000L) match
+    case Left(e) => obj("task" -> task, "cmd" -> c.mkString(" "), "error" -> e, "pass" -> false)
+    case Right((code, out)) =>
+      os.write.over(runDir / s"hidden-$tag.txt", out)
+      obj("task" -> task, "cmd" -> c.mkString(" "), "exit" -> code, "pass" -> (code == 0), "counts" -> testCounts(out), "output" -> s"hidden-$tag.txt")
+
+def hiddenTasks(repo: os.Path, runDir: os.Path, dry: Boolean): R[ujson.Value] =
+  val copyCmds = HiddenTasks.flatMap(t => t.specs.map(f => s"task ${t.n}: git -C $TargetRepo show $ImplCommit:$f > $repo/$f"))
+  val runCmds = HiddenTasks.flatMap(t => t.commands.map(c => s"task ${t.n}: ${c.mkString(" ")}")) :+ s"all: ${HiddenFinal.mkString(" ")}"
+  if dry then Right(obj("skipped" -> true, "wouldCopy" -> strs(copyCmds), "wouldRun" -> strs(runCmds)))
+  else
+    stopMill(repo)
+    HiddenTasks.foldLeft[R[Vector[ujson.Value]]](Right(Vector.empty)) { (acc, t) =>
+      for
+        rs <- acc
+        _ <- writeSpecs(repo, t.specs)
+      yield rs ++ t.commands.zipWithIndex.map((c, i) => runHidden(c, repo, runDir, t.n, s"t${t.n}-$i"))
+    }.map { perCommand =>
+      val all = runHidden(HiddenFinal, repo, runDir, 0, "all")
+      val perTask = HiddenTasks.map(t => obj("task" -> t.n, "pass" -> perCommand.filter(_.getNum("task").contains(t.n.toDouble)).forall(_.get("pass").flatMap(_.boolOpt).contains(true))))
+      obj("skipped" -> false, "results" -> arr(perCommand :+ all), "perTask" -> arr(perTask))
+    }
+
 // ---- scoring a run ---------------------------------------------------------------------------------
 def metaJson(m: Meta): ujson.Value = obj("runId" -> m.runId, "arm" -> m.cfg.arm.toString, "phase" -> m.cfg.phase.tag, "rep" -> m.cfg.rep,
   "work" -> m.cfg.work.toString, "capUsd" -> m.cfg.capUsd, "model" -> m.cfg.model, "dryRun" -> m.cfg.dryRun,
@@ -904,11 +980,16 @@ def typedMetrics(runDir: os.Path, evs: Vector[ujson.Value], worker: Vector[Msg],
     "parentMcpCalls" -> parent.flatMap(_.tools).count(_.name.startsWith("mcp__scala-semantic")), "parentReplEvals" -> parentNow.size, "parentReplOutputChars" -> parentNow.map(_.text.length).sum,
     "mdBuild" -> mdBuildMetrics(runDir, now))
 
+def hiddenOf(cfg: Cfg, repo: os.Path, runDir: os.Path): R[Option[ujson.Value]] = cfg.phase match
+  case Phase.Task1 => hiddenSpecs(repo, runDir, cfg.dryRun).map(Some(_))
+  case Phase.Task123 => hiddenTasks(repo, runDir, cfg.dryRun).map(Some(_))
+  case _ => Right(None)
+
 def scoreRun(runDir: os.Path, qs: Vector[Question]): R[ujson.Value] =
   for
     meta <- readMeta(runDir)
     streamText <- attempt("stream")(os.read(runDir / "stream.jsonl"))
-    hidden <- if meta.cfg.phase == Phase.Task1 then hiddenSpecs(meta.repo, runDir, meta.cfg.dryRun).map(Some(_)) else Right(None)
+    hidden <- hiddenOf(meta.cfg, meta.repo, runDir)
   yield
     val cfg = meta.cfg
     val evs = streamEvents(streamText)
@@ -970,7 +1051,7 @@ def scoreRun(runDir: os.Path, qs: Vector[Question]): R[ujson.Value] =
     val engaged = armOk && routeDenials.isEmpty
     val why = s"$armWhy permissionDenials=${denials.size}"
     val correctness = cfg.phase match
-      case Phase.Task1 => obj("hiddenSpecs" -> hidden.getOrElse(ujson.Null))
+      case p if p.editing => obj("hiddenSpecs" -> hidden.getOrElse(ujson.Null))
       case p => scoreRecon(p, qs, finalText)
     obj("runId" -> meta.runId, "arm" -> cfg.arm.toString, "phase" -> cfg.phase.tag, "rep" -> cfg.rep, "dryRun" -> cfg.dryRun, "model" -> cfg.model,
       "capUsd" -> cfg.capUsd, "wallSeconds" -> meta.wallSeconds, "prepSeconds" -> meta.prepSeconds, "warmSeconds" -> meta.warmSeconds,
@@ -1014,7 +1095,7 @@ def launch(cfg: Cfg, qs: Vector[Question], args: Vector[String], env: Map[String
   val (res, wall) = timed(
     if cfg.dryRun then
       val fake = obj("type" -> "result", "subtype" -> "success", "is_error" -> false, "total_cost_usd" -> 0,
-        "result" -> (if cfg.phase == Phase.Task1 then "(dry-run)" else fakeReconText(cfg.phase, qs)), "modelUsage" -> obj())
+        "result" -> (if cfg.phase.editing then "(dry-run)" else fakeReconText(cfg.phase, qs)), "modelUsage" -> obj())
       val init = obj("type" -> "system", "subtype" -> "init", "session_id" -> "dry-run-session")
       attempt("fake stream")(os.write.over(runDir / "stream.jsonl", ujson.write(init) + "\n" + ujson.write(fake) + "\n")).map(_ => 0)
     else
@@ -1040,6 +1121,11 @@ def copyKnowledge(repo: os.Path, runDir: os.Path): R[Unit] =
     Vector("helpers.scala", "notes.jsonl").foreach(n => if os.exists(d / n) then os.copy.over(d / n, runDir / "knowledge" / n, createFolders = true))
   }
 
+def taskPrompt(phase: Phase, plan: String, qs: Vector[Question]): String = phase match
+  case Phase.Task1 => task1Prompt(plan)
+  case Phase.Task123 => task123Prompt(plan)
+  case _ => reconPrompt(phase, qs)
+
 def runOne(cfg: Cfg): R[(os.Path, ujson.Value)] =
   for
     qs <- loadQuestions(cfg.qset)
@@ -1050,11 +1136,11 @@ def runOne(cfg: Cfg): R[(os.Path, ujson.Value)] =
     runId = (if cfg.edit then s"${cfg.phase.tag}-${cfg.variant}-" else if cfg.arm.chain then s"${cfg.phase.tag}-${cfg.qset}-${cfg.arm}-" else s"${cfg.phase.tag}-${cfg.arm}-") + s"${cfg.rep}-${System.currentTimeMillis() / 1000}"
     runDir = cfg.work / runId
     _ <- attempt("mkdir runDir")(os.makeDir.all(runDir))
-    plan <- if cfg.phase == Phase.Task1 then sh(Seq("git", "-C", TargetRepo.toString, "show", s"$ImplCommit:$PlanPath"), TargetRepo, merge = false) else Right("")
+    plan <- if cfg.phase.editing then sh(Seq("git", "-C", TargetRepo.toString, "show", s"$ImplCommit:$PlanPath"), TargetRepo, merge = false) else Right("")
     resume <- resumeOf(cfg)
     prepared <- resume.fold(exportAndPrepare(runDir))((repo, _) => Right((repo, 0.0)))
     (repo, prepSeconds) = prepared
-    prompt = (if cfg.phase == Phase.Task1 then task1Prompt(plan) else reconPrompt(cfg.phase, qs)) + (if cfg.arm.chain then chainSuffix(cfg, index) else if cfg.mcpOnly then McpOnlySuffix else armSuffix(cfg.arm, cfg.phase))
+    prompt = taskPrompt(cfg.phase, plan, qs) + (if cfg.arm.chain then chainSuffix(cfg, index) else if cfg.mcpOnly then McpOnlySuffix else armSuffix(cfg.arm, cfg.phase))
     mcpFile = runDir / "mcp.json"
     _ <- attempt("write mcp.json")(os.write.over(mcpFile, ujson.write(mcpConfig(cfg.arm, repo), indent = 2)))
     agents <- if cfg.arm.worker && !cfg.noWorker then
@@ -1093,7 +1179,7 @@ def describe(runDir: os.Path, score: ujson.Value): String =
     case Some(h) if h.get("skipped").exists(_.boolOpt.contains(true)) =>
       "would run:\n" + (h("wouldCopy").arr ++ h("wouldRun").arr).map(_.str).mkString("\n")
     case Some(h) =>
-      "task1 hidden specs:\n" + h.get("results").flatMap(_.arrOpt).map(_.toVector).getOrElse(Vector.empty).map { r =>
+      "hidden specs:\n" + h.get("perTask").flatMap(_.arrOpt).map(ts => "  per task: " + ts.map(t => s"T${t.getNum("task").map(_.toInt).getOrElse(0)}=" + (if t.get("pass").flatMap(_.boolOpt).contains(true) then "pass" else "FAIL")).mkString(" ") + "\n").getOrElse("") + h.get("results").flatMap(_.arrOpt).map(_.toVector).getOrElse(Vector.empty).map { r =>
         s"  ${r.getStr("cmd").getOrElse("?")}: exit=${r.getNum("exit").map(_.toInt)} pass=${r.get("pass").flatMap(_.boolOpt)} total=${r.get("counts").flatMap(_.getNum("total")).map(_.toInt)} failed=${r.get("counts").flatMap(_.getNum("failed")).map(_.toInt)}"
       }.mkString("\n")
     case None => s"recon: ${corr.get("passed").map(_.num.toInt)}/${corr.get("of").map(_.num.toInt)}"
@@ -1279,6 +1365,9 @@ def typedBrief(sc: ujson.Value): String =
 // ED-old | ED-new: plan Task 1 (editing, scored by the hidden specs) in a fresh Haiku session, no worker; --phase task1 is the default and the only phase for them.
 // Cap: every earlier task1 run in the ledger cost 0.25-0.46 (Sonnet, resumed session); +50% headroom is over 0.40, so the cap is the 0.40 maximum. runOne refuses a run when spent + cap > Ceiling.
 val EdCapUsd = "0.40"
+// task123 (plan tasks 1-3, one session): round 8 measured $0.023 per task1 run (Haiku, 17-19 requests, peak context ~50K); 3 tasks x ~4 (context grows with the files read) is ~$0.09,
+// so the cap of 0.20 is ~2x that (below the 0.30 maximum). A run stopped by the cap is a failed run, not a cheaper one: raise it only after a first run shows its real cost. runOne refuses a run when spent + cap > Ceiling.
+val EdCapUsd123 = "0.20"
 def isEdArm(arm: String): Boolean = arm == EdOld || arm == EdNew
 
 def edBrief(sc: ujson.Value): String =
@@ -1295,9 +1384,9 @@ def cmdTyped(f: Map[String, String]): R[String] =
     arm <- need(f, "arm")
     vf <- typedFlags(arm)
     phase = f.getOrElse("phase", if isEdArm(arm) then "task1" else "recon")
-    _ <- if isEdArm(arm) && phase != "task1" then Left(s"arm $arm runs only --phase task1")
-      else if !isEdArm(arm) && phase != "recon" then Left(s"arm $arm runs only --phase recon (task1 is for ED-old|ED-new)") else Right(())
-    flags = f ++ vf ++ Map("arm" -> (if arm == "M" then "B0" else "F"), "phase" -> phase, "variant" -> arm) ++ Map("model" -> f.getOrElse("model", "haiku"), "cap-usd" -> f.getOrElse("cap-usd", if isEdArm(arm) then EdCapUsd else "0.12"))
+    _ <- if isEdArm(arm) && phase != "task1" && phase != "task123" then Left(s"arm $arm runs only --phase task1|task123")
+      else if !isEdArm(arm) && phase != "recon" then Left(s"arm $arm runs only --phase recon (task1|task123 are for ED-old|ED-new)") else Right(())
+    flags = f ++ vf ++ Map("arm" -> (if arm == "M" then "B0" else "F"), "phase" -> phase, "variant" -> arm) ++ Map("model" -> f.getOrElse("model", "haiku"), "cap-usd" -> f.getOrElse("cap-usd", if phase == "task123" then EdCapUsd123 else if isEdArm(arm) then EdCapUsd else "0.12"))
     cfg <- parseCfg(flags)
     res <- runWithRetry(cfg)
   yield s"${arm} set=${f.getOrElse("set", "A")} " + oneLine(res._2) + typedBrief(res._2) + (if isEdArm(arm) then edBrief(res._2) else "") + "\n" + gateLine(cfg.capUsd)
@@ -1331,7 +1420,9 @@ def edSection(work: os.Path): Vector[String] =
     val rs = sc("correctness").get("hiddenSpecs").flatMap(_.get("results")).flatMap(_.arrOpt).map(_.toVector).getOrElse(Vector.empty)
     val ok = rs.count(_.get("pass").flatMap(_.boolOpt).contains(true))
     val last = rs.lastOption.flatMap(_.get("counts"))
-    (ok.toDouble, s"$ok/${HiddenCommands.size} (all-tests failed ${last.flatMap(_.getNum("failed")).fold("?")(_.toInt.toString)} of ${last.flatMap(_.getNum("total")).fold("?")(_.toInt.toString)})")
+    val tasks = sc("correctness").get("hiddenSpecs").flatMap(_.get("perTask")).flatMap(_.arrOpt).map(_.toVector).getOrElse(Vector.empty)
+    val perTask = if tasks.isEmpty then "" else " tasks " + tasks.map(t => if t.get("pass").flatMap(_.boolOpt).contains(true) then "ok" else "FAIL").mkString("/")
+    (ok.toDouble, s"$ok/${rs.size}$perTask (all-tests failed ${last.flatMap(_.getNum("failed")).fold("?")(_.toInt.toString)} of ${last.flatMap(_.getNum("total")).fold("?")(_.toInt.toString)})")
   def cols(sc: ujson.Value): Vector[Double] =
     val t = sc("typed")
     def m(k: String) = t.get("mdBuild").flatMap(_.getNum(k)).getOrElse(0.0)
@@ -1346,9 +1437,31 @@ def edSection(work: os.Path): Vector[String] =
     val per = runs.sortBy((v, sc) => (v, sc("rep").num)).map((v, sc) => row(v, sc("rep").num.toInt.toString, cols(sc), hidden(sc)._2, sc("valid").bool.toString))
     val means = runs.groupBy(_._1).toVector.sortBy(_._1).map { (v, g) =>
       val cs = g.map((_, sc) => cols(sc)); val avg = cs.transpose.map(x => mean(x))
-      row(v, s"mean of ${g.size}", avg.toVector, f"${avg(12)}%.2f/${HiddenCommands.size}", "")
+      row(v, s"mean of ${g.size}", avg.toVector, f"${avg(12)}%.2f", "")
     }
     Vector("", "task1 editing arms (ED-old vs ED-new)", head) ++ per ++ means
+
+// hidden-check: runs the task123 hidden specs (the scoring code path) on a prepared checkout of StartCommit. mode none: nothing applied, every task must fail;
+// mode gold: the ImplCommit tree is laid over the checkout first, every task must pass. The plan's tasks are one squashed commit, so gold also carries task 4's View/Page changes.
+def overlayGold(repo: os.Path, work: os.Path, gold: Boolean): R[Unit] =
+  if !gold then Right(())
+  else sh(Seq("git", "-C", TargetRepo.toString, "archive", "--format=tar", "-o", (work / "gold.tar").toString, ImplCommit), work)
+    .flatMap(_ => sh(Seq("tar", "-xf", (work / "gold.tar").toString, "-C", repo.toString), work)).map(_ => ())
+
+def cmdHiddenCheck(f: Map[String, String]): R[String] =
+  for
+    repo <- need(f, "repo").map(os.Path(_, os.pwd))
+    work <- need(f, "work").map(os.Path(_, os.pwd))
+    mode <- need(f, "mode").filterOrElse(m => m == "gold" || m == "none", "bad --mode (gold|none)")
+    _ <- attempt("mkdir")(os.makeDir.all(work))
+    _ <- overlayGold(repo, work, mode == "gold")
+    h <- hiddenTasks(repo, work, dry = false)
+  yield
+    val tasks = h.get("perTask").flatMap(_.arrOpt).map(_.toVector).getOrElse(Vector.empty)
+    val rs = h.get("results").flatMap(_.arrOpt).map(_.toVector).getOrElse(Vector.empty)
+    val ok = rs.nonEmpty && rs.forall(_.get("pass").flatMap(_.boolOpt).contains(true))
+    s"hidden-check mode=$mode: " + (if mode == "gold" then (if ok then "OK all tasks pass" else "UNEXPECTED fail") else (if tasks.exists(_.get("pass").flatMap(_.boolOpt).contains(true)) then "UNEXPECTED pass" else "OK every task fails")) + "\n" +
+      rs.map(r => s"  task ${r.getNum("task").map(_.toInt)} ${r.getStr("cmd").getOrElse("?")}: exit=${r.getNum("exit").map(_.toInt)} pass=${r.get("pass").flatMap(_.boolOpt)} total=${r.get("counts").flatMap(_.getNum("total")).map(_.toInt)} failed=${r.get("counts").flatMap(_.getNum("failed")).map(_.toInt)}").mkString("\n")
 
 def cmdTypedReport(f: Map[String, String]): R[String] =
   need(f, "work").map(os.Path(_, os.pwd)).flatMap { work =>
@@ -1381,7 +1494,7 @@ def cmdTypedReport(f: Map[String, String]): R[String] =
     }
   }
 
-val Usage = "usage: bench-run (typed --arm base|Q|QS|QSE|D|DM|QI|DJ|QJ|M --set A|A2|B|DOC --rep n --work dir [--cap-usd 0.12] [--model haiku] [--dry-run] | typed --arm ED-old|ED-new [--phase task1] --rep n --work dir [--cap-usd 0.40] [--dry-run] | typed-report --work dir | run ... [--steer] [--worker-effort low] [--variant name] [--set A|B] | chain --arm F|P|H --rep n --work dir [--sets A,A2,B] [--cap-phase 0.10] [--model haiku] [--skill-dir dir] [--smoke] [--dry-run] | report --work dir | run --arm B0|T2|T2F|B1 --phase recon|task1|smoke|smoke-recon --rep n --work dir [--cap-usd x] [--model m] [--resume-from dir] [--skill-dir dir] [--dry-run] | matrix --arms B0,T2F,B1 --reps 2,3 --work dir [--phase smoke-recon] [--cap-recon 0.6] [--cap-task1 0.45] [--dry-run] | score --run dir | ledger)"
+val Usage = "usage: bench-run (typed --arm base|Q|QS|QSE|D|DM|QI|DJ|QJ|M --set A|A2|B|DOC --rep n --work dir [--cap-usd 0.12] [--model haiku] [--dry-run] | typed --arm ED-old|ED-new [--phase task1|task123] --rep n --work dir [--cap-usd 0.40|0.20] [--dry-run] | hidden-check --repo dir --mode gold|none --work dir | typed-report --work dir | run ... [--steer] [--worker-effort low] [--variant name] [--set A|B] | chain --arm F|P|H --rep n --work dir [--sets A,A2,B] [--cap-phase 0.10] [--model haiku] [--skill-dir dir] [--smoke] [--dry-run] | report --work dir | run --arm B0|T2|T2F|B1 --phase recon|task1|smoke|smoke-recon --rep n --work dir [--cap-usd x] [--model m] [--resume-from dir] [--skill-dir dir] [--dry-run] | matrix --arms B0,T2F,B1 --reps 2,3 --work dir [--phase smoke-recon] [--cap-recon 0.6] [--cap-task1 0.45] [--dry-run] | score --run dir | ledger)"
 
 @main def benchRun(args: String*): Unit =
   val res = args.toList match
@@ -1392,6 +1505,7 @@ val Usage = "usage: bench-run (typed --arm base|Q|QS|QSE|D|DM|QI|DJ|QJ|M --set A
     case "report" :: rest => parseFlags(rest).flatMap(cmdReport)
     case "typed" :: rest => parseFlags(rest).flatMap(cmdTyped)
     case "typed-report" :: rest => parseFlags(rest).flatMap(cmdTypedReport)
+    case "hidden-check" :: rest => parseFlags(rest).flatMap(cmdHiddenCheck)
     case "ledger" :: _ => cmdLedger
     case _ => Left(Usage)
   res match
